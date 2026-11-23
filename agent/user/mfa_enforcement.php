@@ -4,6 +4,11 @@ require_once "../../functions.php";
 require_once "../../includes/check_login.php";
 require_once '../../libs/totp/totp.php'; //TOTP MFA Lib
 
+// Set up already - nothing to do here
+if (trim((string) $session_token) !== '') {
+    redirect("../$config_start_page");
+}
+
 // Get Company Logo
 $sql = mysqli_query($mysqli, "SELECT company_logo FROM companies");
 $row = mysqli_fetch_assoc($sql);
@@ -12,13 +17,9 @@ $company_logo = escapeHtml($row['company_logo']);
 
 // Only generate the token once and store it in session:
 if (empty($_SESSION['mfa_token'])) {
-    $token = generateTotpSecret();
-    $_SESSION['mfa_token'] = $token;
+    $_SESSION['mfa_token'] = generateTotpSecret();
 }
-$token = $_SESSION['mfa_token'];
-
-// Generate QR Code
-$data = "otpauth://totp/ITFlow:$session_email?secret=$token";
+$mfa_secret = $_SESSION['mfa_token'];
 
 ?>
 
@@ -41,11 +42,11 @@ $data = "otpauth://totp/ITFlow:$session_email?secret=$token";
     <?php } ?>
 
     <!-- Font Awesome Icons -->
-    <link rel="stylesheet" href="../../libs/fontawesome-free/css/all.min.css">
+    <link rel="stylesheet" href="<?= staticFileUrl('/libs/fontawesome-free/css/all.min.css') ?>">
 
     <!-- Theme style -->
-    <link rel="stylesheet" href="../../libs/adminlte/css/adminlte.min.css">
-    <link rel="stylesheet" href="../../css/itflow_custom.css">
+    <link rel="stylesheet" href="<?= staticFileUrl('/libs/adminlte/css/adminlte.min.css') ?>">
+    <link rel="stylesheet" href="<?= staticFileUrl('/css/itflow_custom.css') ?>">
 
     <!-- jQuery -->
 
@@ -57,7 +58,7 @@ $data = "otpauth://totp/ITFlow:$session_email?secret=$token";
             <?php if (!empty($company_logo)) { ?>
                 <img alt="<?= escapeHtml($company_name)?> logo" height="110" width="380" class="img-fluid" src="<?= "../../uploads/settings/$company_logo" ?>">
             <?php } else { ?>
-                <span class="text-primary text-bold"><i class="fas fa-paper-plane me-2"></i>IT</span>Flow
+                <span class="text-primary fw-bold"><i class="fas fa-paper-plane me-2"></i>IT</span>Flow
             <?php } ?>
         </div>
 
@@ -65,26 +66,17 @@ $data = "otpauth://totp/ITFlow:$session_email?secret=$token";
         <div class="card">
             <div class="card-body login-card-body text-center">
 
-                <p class="login-box-msg">Multi-Factor Authentication Enforced</p>
+                <p class="login-box-msg fw-semibold mb-1">Set up multi-factor authentication</p>
+                <p class="small text-body-secondary">Your administrator requires it - once it's set up, signing in takes your password and a code from your phone.</p>
 
                 <form action="post.php" method="post" autocomplete="off">
                     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
 
-                    <img src='../../libs/barcode/barcode.php?f=png&s=qr&d=<?= $data ?>' data-bs-toggle="tooltip" title="Scan QR code into your MFA App">
+                    <?php require __DIR__ . '/includes/mfa_setup.php'; ?>
 
-                    <p>
-                        <small data-bs-toggle="tooltip" title="Can't Scan? Copy and paste this code into your app"><?= $token ?></small>
-                        <button type="button" class='btn btn-sm btn-link clipboardjs' data-clipboard-text='<?= $token ?>'><i class='far fa-copy text-secondary'></i></button>
-                    </p>
-
-                    <div class="input-group mb-3">
-                        <input type="text" class="form-control" inputmode="numeric" pattern="[0-9]*" minlength="6" maxlength="6" name="verify_code" placeholder="Enter 6 digit code to verify MFA" required>
-                            <div class="input-group-text">
-                                <span class="fas fa-lock"></span>
-                            </div>
-                    </div>
-
-                    <button type="submit" name="enable_mfa" class="btn btn-primary w-100 mb-3"><i class="fa fa-check me-2"></i>Enable MFA</button>
+                    <div class="mb-3"></div>
+                    <button type="submit" name="enable_mfa" class="btn btn-primary w-100 mb-2"><i class="fas fa-check me-2"></i>Turn On MFA</button>
+                    <a class="small text-body-secondary" href="post.php?logout">Sign out</a>
                 </form>
 
             </div>
@@ -96,11 +88,9 @@ $data = "otpauth://totp/ITFlow:$session_email?secret=$token";
     <!-- REQUIRED SCRIPTS -->
 
     <!-- Bootstrap 4 -->
-    <script src="/js/http.js"></script>
-    <script src="../../libs/bootstrap/js/bootstrap.bundle.min.js"></script>
-
-    <!-- Custom js-->
-    <script src="../../libs/clipboardjs/clipboard.min.js"></script>
+    <script src="<?= staticFileUrl('/js/http.js') ?>"></script>
+    <script src="<?= staticFileUrl('/libs/bootstrap/js/bootstrap.bundle.min.js') ?>"></script>
+    <script src="<?= staticFileUrl('/js/otp_input.js') ?>"></script>
 
     <script>
 
@@ -118,8 +108,6 @@ $data = "otpauth://totp/ITFlow:$session_email?secret=$token";
             }, 500);
         }, 5000);
     })();
-
-    // ClipboardJS
 
     // Tooltip - manual trigger only, so a copy flash can never stay stranded
     // on screen. This page is standalone and does not load js/app.js, so it
@@ -142,16 +130,43 @@ $data = "otpauth://totp/ITFlow:$session_email?secret=$token";
         }, 1000);
     }
 
-    // Clipboard
+    // Copy buttons (the secret beside the QR code). The same as js/app.js's,
+    // cut down to the one data-clipboard-text button this page has: the
+    // clipboard API where the browser allows it (https or localhost),
+    // otherwise copying a selected textarea.
+    function copyText(text, trigger) {
+        if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+            return navigator.clipboard.writeText(text);
+        }
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.top = '0';
+        area.style.left = '-9999px';
+        document.body.appendChild(area);
+        area.focus({ preventScroll: true });
+        area.select();
+        area.setSelectionRange(0, text.length);
+        let copied = false;
+        try {
+            copied = document.execCommand('copy');
+        } catch (err) {
+            copied = false;
+        }
+        area.remove();
+        trigger.focus({ preventScroll: true });
+        return copied ? Promise.resolve() : Promise.reject(new Error('Copy failed'));
+    }
 
-    var clipboard = new ClipboardJS('.clipboardjs');
-
-    clipboard.on('success', function(e) {
-        flashTooltip(e.trigger, 'Copied!');
-    });
-
-    clipboard.on('error', function(e) {
-        flashTooltip(e.trigger, 'Failed!');
+    document.querySelectorAll('.clipboardjs').forEach(function (button) {
+        button.addEventListener('click', function (e) {
+            e.preventDefault();
+            copyText(button.getAttribute('data-clipboard-text') || '', button).then(
+                function () { flashTooltip(button, 'Copied!'); },
+                function () { flashTooltip(button, 'Failed!'); }
+            );
+        });
     });
 
     // Enable Popovers

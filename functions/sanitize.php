@@ -108,7 +108,7 @@ function checkFileUpload($file, $allowed_extensions) {
     }
 
     // Reject empty files and enforce the 500 MB ceiling
-    $size = (int) $file['size'];
+    $size = intval($file['size']);
     if ($size <= 0 || $size > 500 * 1024 * 1024) {
         return false;
     }
@@ -172,9 +172,9 @@ function escapeCsvFormula($value) {
 /**
  * Map a flashAlert type onto a real Bootstrap contextual class.
  *
- * flashAlert() is called with more type names than Bootstrap has classes -
- * 'error', 'alert' and a typo'd 'errpr' among them - so interpolating the raw
- * value produced alert-error / alert-alert, which style nothing at all.
+ * flashAlert() takes 'success', 'info', 'warning' and 'error'; 'danger' and
+ * 'alert' are still understood. Bootstrap has no alert-error, so the raw type
+ * can't be used as the class.
  */
 function alertStyleClass($type) {
 
@@ -184,7 +184,6 @@ function alertStyleClass($type) {
         'warning' => 'warning',
         'alert'   => 'warning',
         'error'   => 'danger',
-        'errpr'   => 'danger',
         'danger'  => 'danger',
     ];
 
@@ -202,7 +201,9 @@ function alertMessageHtml($message) {
         '<br>', '<br/>', '<br />',
     ];
 
-    $safe = htmlspecialchars((string) $message, ENT_QUOTES, 'UTF-8');
+    // Entities already in the message stay as they are - a name a handler ran
+    // through escapeHtml() first shows as "A & B", not "A &amp; B"
+    $safe = htmlspecialchars((string) $message, ENT_QUOTES, 'UTF-8', false);
 
     foreach ($allowed_tags as $tag) {
         $safe = str_replace(htmlspecialchars($tag, ENT_QUOTES, 'UTF-8'), $tag, $safe);

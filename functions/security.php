@@ -6,7 +6,7 @@
 
 // Function to generate both crypto & URL safe random strings
 function randomString(int $length = 16): string {
-    $bytes = random_bytes((int) ceil($length * 3 / 4));
+    $bytes = random_bytes(intval(ceil($length * 3 / 4)));
     return substr(
         rtrim(strtr(base64_encode($bytes), '+/', '-_'), '='),
         0,
@@ -79,7 +79,7 @@ function encryptUserSpecificKey($user_password) {
     $salt = randomString();
 
     // Get the session info.
-    $user_encryption_session_ciphertext = $_SESSION['user_encryption_session_ciphertext'];
+    $user_encryption_session_ciphertext = $_SESSION['user_encryption_session_ciphertext'] ?? '';
     $user_encryption_session_iv = base64_decode($_SESSION['user_encryption_session_iv'] ?? '');
     $user_encryption_session_key = base64_decode($_COOKIE['user_encryption_session_key'] ?? '');
 
@@ -133,8 +133,9 @@ function generateUserSessionKey($site_encryption_master_key) {
     if ($config_https_only) {
         setcookie("user_encryption_session_key", base64_encode($user_encryption_session_key), ['path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'None']);
     } else {
-        setcookie("user_encryption_session_key", base64_encode($user_encryption_session_key), 0, "/");
-        $_SESSION['alert_message'] = "Unencrypted connection flag set: Using non-secure cookies.";
+        // Not secure without HTTPS, but still out of reach of page scripts
+        setcookie("user_encryption_session_key", base64_encode($user_encryption_session_key), ['path' => '/', 'httponly' => true, 'samesite' => 'Lax']);
+        flashAlert("Unencrypted connection flag set: Using non-secure cookies.", 'warning');
     }
 }
 
@@ -146,7 +147,7 @@ function decryptCredentialEntry($credential_password_ciphertext) {
     $credential_ciphertext = $salt = substr($credential_password_ciphertext, 16);
 
     // Get the user session info.
-    $user_encryption_session_ciphertext = $_SESSION['user_encryption_session_ciphertext'];
+    $user_encryption_session_ciphertext = $_SESSION['user_encryption_session_ciphertext'] ?? '';
     $user_encryption_session_iv =  base64_decode($_SESSION['user_encryption_session_iv'] ?? '');
     $user_encryption_session_key = base64_decode($_COOKIE['user_encryption_session_key'] ?? '');
 
@@ -162,7 +163,7 @@ function encryptCredentialEntry($credential_password_cleartext) {
     $iv = randomString();
 
     // Get the user session info.
-    $user_encryption_session_ciphertext = $_SESSION['user_encryption_session_ciphertext'];
+    $user_encryption_session_ciphertext = $_SESSION['user_encryption_session_ciphertext'] ?? '';
     $user_encryption_session_iv =  base64_decode($_SESSION['user_encryption_session_iv'] ?? '');
     $user_encryption_session_key = base64_decode($_COOKIE['user_encryption_session_key'] ?? '');
 
@@ -191,6 +192,16 @@ function apiDecryptCredentialEntry($credential_ciphertext, $api_key_decrypt_hash
 
     // Decrypt the credential password using the master key
     return openssl_decrypt($credential_ciphertext, 'aes-128-cbc', $site_encryption_master_key, 0, $credential_iv);
+}
+
+/**
+ * Does this decrypt password open the API key's copy of the master key? A
+ * wrong one decrypts to nothing (or rubbish), and a credential saved under
+ * that could never be read again.
+ */
+function apiDecryptPasswordOpens($api_key_decrypt_hash, #[\SensitiveParameter]$api_key_decrypt_password) {
+    $key = decryptUserSpecificKey((string) $api_key_decrypt_hash, (string) $api_key_decrypt_password);
+    return is_string($key) && $key !== '';
 }
 
 function apiEncryptCredentialEntry(#[\SensitiveParameter]$credential_cleartext, $api_key_decrypt_hash, #[\SensitiveParameter]$api_key_decrypt_password) {

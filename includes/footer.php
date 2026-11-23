@@ -16,7 +16,7 @@
          just content again. */ ?>
 <?php if (basename(dirname($_SERVER['REQUEST_URI'])) === 'admin') { ?>
 <footer class="app-footer py-2 d-flex align-items-center">
-    <div class="w-100 text-end fw-light">ITFlow <?= APP_VERSION ?> &nbsp; · &nbsp; <a target="_blank" href="https://docs.itflow.org">Docs</a> &nbsp; · &nbsp; <a target="_blank" href="https://forum.itflow.org">Forum</a> &nbsp; · &nbsp; <a target="_blank" href="https://services.itflow.org">Services</a></div>
+    <div class="w-100 text-end fw-light">ITFlow <?= APP_VERSION ?> &nbsp; · &nbsp; <a target="_blank" rel="noopener noreferrer" href="https://docs.itflow.org">Docs</a> &nbsp; · &nbsp; <a target="_blank" rel="noopener noreferrer" href="https://forum.itflow.org">Forum</a> &nbsp; · &nbsp; <a target="_blank" rel="noopener noreferrer" href="https://services.itflow.org">Services</a></div>
 </footer>
 <?php } ?>
 
@@ -31,7 +31,7 @@
     <?php
         echo escapeHtml($session_company_name);
         if (!$config_whitelabel_enabled) {
-            echo '<br><small class="text-muted">Powered by ITFlow</small>';
+            echo '<br><small class="text-body-secondary">Powered by ITFlow</small>';
         }
     ?>
 </footer>
@@ -44,44 +44,87 @@
 
 <!-- REQUIRED SCRIPTS -->
 
-<?php /* Tom Select goes FIRST, ahead of Bootstrap itself. Order is load-bearing:
-         until js/tom_select.js runs, the browser is showing the raw <select>
-         controls it painted while parsing the body, so every byte in front of
-         it is time spent looking at the wrong widget. Nothing here is needed to
-         turn a <select> into a Tom Select, so nothing goes in front of it.
-         includes/header.php preloads both files. See js/tom_select.js.
+<?php /* The select picker goes FIRST, ahead of Bootstrap itself. Order is
+         load-bearing: until js/itflow_select.js runs, the browser is showing
+         the raw <select> controls it painted while parsing the body, so every
+         byte in front of it is time spent looking at the wrong widget. It
+         needs nothing else on the page, so nothing goes in front of it.
+         includes/header.php preloads it.
 
          Bootstrap moving down is safe: it has always loaded in the footer, so
          no markup above this point could ever have used the `bootstrap` global
          at parse time. Every call site is inside an event handler or waits for
          DOMContentLoaded - includes/inc_alert_feedback.php says so in its own
          comment - and all of those still run well after this block. */ ?>
-<script src="/libs/tom-select/js/tom-select.complete.min.js"></script>
-<script src="/js/tom_select.js"></script>
+<script src="<?= staticFileUrl('/js/itflow_select.js') ?>"></script>
+
+<?php /* Browser autofill and password managers kept out of agents' forms - they're about
+         clients, not the agent. Before anything else draws fields; the guest portal keeps them. */ ?>
+<?php if (basename(dirname($_SERVER['REQUEST_URI'])) !== 'guest') { ?>
+<script src="<?= staticFileUrl('/js/autofill_off.js') ?>"></script>
+<?php } ?>
 
 <!-- Bootstrap 5 -->
-<script src="/libs/bootstrap/js/bootstrap.bundle.min.js"></script>
-<script src="/js/http.js"></script>
+<script src="<?= staticFileUrl('/libs/bootstrap/js/bootstrap.bundle.min.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/bootstrap_defaults.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/http.js') ?>"></script>
 
 <!-- Custom js-->
-<script src="/libs/chart.js/chart.umd.min.js"></script>
-<script src="/libs/flatpickr/js/flatpickr.min.js"></script>
-<script src="/libs/imask/js/imask.min.js"></script>
-<script src="/libs/tinymce/tinymce.min.js" referrerpolicy="origin"></script>
-<script src="/libs/clipboardjs/clipboard.min.js"></script>
-<script src="/js/keepalive.js"></script>
-<script src="/libs/DataTables/datatables.min.js"></script>
-<script src="/libs/intl-tel-input/js/intlTelInputWithUtils.min.js"></script>
-<script src="/js/phone_inputs.js"></script>
+<script src="<?= staticFileUrl('/libs/chart.js/chart.umd.min.js') ?>"></script>
+<script src="<?= staticFileUrl('/libs/flatpickr/js/flatpickr.min.js') ?>"></script>
+<script src="<?= staticFileUrl('/libs/tinymce/tinymce.min.js') ?>" referrerpolicy="origin"></script>
+<script src="<?= staticFileUrl('/js/tinymce_defaults.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/keepalive.js') ?>"></script>
+<script src="<?= staticFileUrl('/libs/intl-tel-input/js/intlTelInputWithUtils.min.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/phone_inputs.js') ?>"></script>
 
 <!-- AdminLTE App -->
-<script src="/libs/adminlte/js/adminlte.min.js"></script>
-<script src="/libs/sweetalert2/js/sweetalert2.min.js"></script>
-<script src="/js/autocomplete.js"></script>
-<script src="/js/app.js"></script>
-<script src="/js/ajax_modal.js"></script>
-<script src="/js/confirm_modal.js"></script>
-<script src="/js/date_filter.js"></script>
+<script src="<?= staticFileUrl('/libs/adminlte/js/adminlte.min.js') ?>"></script>
+<script src="<?= staticFileUrl('/libs/sweetalert2/js/sweetalert2.min.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/autocomplete.js') ?>"></script>
+<?php /* What the editors' Reword button needs - false when AI isn't set up or the role may not use it (aiClientConfig(), functions/ai.php) */ ?>
+<?php
+// A page that closed the database before its footer (admin/debug.php does) gets no Reword, rather than a fatal error
+try {
+    $itflow_ai_config = function_exists('aiClientConfig') ? aiClientConfig() : false;
+} catch (Throwable $e) {
+    $itflow_ai_config = false;
+}
+?>
+<script>window.itflowAi = <?= json_encode($itflow_ai_config) ?>;</script>
+<script src="<?= staticFileUrl('/js/app.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/picture_field.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/credentials.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/tag_picker.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/link_picker.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/tab_fold.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/otp_input.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/quick_pick.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/ajax_modal.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/confirm_modal.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/date_filter.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/list_filters.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/global_search.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/notifications.js') ?>"></script>
+<?php
+// Open tickets in the tab's title, and desktop notifications - for agents who can see tickets (agent/ajax.php ?ticket_pulse)
+try {
+    $itflow_pulse = !empty($session_user_id) && !empty($config_module_enable_ticketing) && basename(dirname($_SERVER['REQUEST_URI'])) !== 'guest'
+        && lookupUserPermission('module_support') >= 1;
+} catch (Throwable $e) {
+    $itflow_pulse = false;
+}
+if ($itflow_pulse) { ?>
+<script src="<?= staticFileUrl('/js/ticket_pulse.js') ?>" data-user="<?= intval($session_user_id) ?>"></script>
+<?php } ?>
+<?php if (!empty($session_user_id) && basename(dirname($_SERVER['REQUEST_URI'])) !== 'guest') { ?>
+<script src="<?= staticFileUrl('/js/client_card.js') ?>"></script>
+<script src="<?= staticFileUrl('/js/quick_add.js') ?>"></script>
+<?php } ?>
+<script src="<?= staticFileUrl('/js/ticket_timers.js') ?>"></script>
+<?php if (basename(dirname($_SERVER['REQUEST_URI'])) === 'admin') { ?>
+<script src="<?= staticFileUrl('/js/settings.js') ?>"></script>
+<?php } ?>
 
 </body>
 </html>
@@ -92,4 +135,4 @@
 
 //$time_end = microtime(true);
 //$execution_time = ($time_end - $time_start);
-//echo '<h2>Total Execution Time: '.number_format((float) $execution_time, 10) .' seconds</h2>';
+//echo '<h2>Total Execution Time: '.number_format(floatval($execution_time), 10) .' seconds</h2>';

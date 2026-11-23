@@ -25,6 +25,367 @@ function itflowStep(name, fn) {
 }
 
 /**
+ * Typing / in a reply box offers the canned responses of the picker above it
+ * (agent/includes/inc_canned_response_picker.php) - its textarea names the
+ * picker in data-canned-picker. The list narrows as you type after the /;
+ * picking one takes the / and what was typed out again and puts the response
+ * in, as the picker does (agent/js/canned_response_picker.js). Called from the
+ * reply editors' setup, so it is there before the editor is drawn.
+ */
+function itflowCannedAutocompleter(editor) {
+    var element = editor.getElement ? editor.getElement() : null;
+    var pickerId = element && element.dataset ? element.dataset.cannedPicker : '';
+    if (!pickerId) {
+        return;
+    }
+    editor.ui.registry.addAutocompleter('itflowCanned', {
+        trigger: '/',
+        minChars: 0,
+        columns: 1,
+        highlightOn: ['canned_name'],
+        fetch: function (pattern) {
+            var picker = document.getElementById(pickerId);
+            var words = String(pattern || '').toLowerCase().split(/\s+/).filter(Boolean);
+            var items = picker ? Array.prototype.slice.call(picker.querySelectorAll('[data-canned-id]')) : [];
+            var seen = {};
+            return Promise.resolve(items.filter(function (item) {
+                if (seen[item.dataset.cannedId]) {
+                    return false;
+                }
+                seen[item.dataset.cannedId] = true;
+                return words.every(function (word) {
+                    return item.dataset.cannedSearchText.indexOf(word) !== -1;
+                });
+            }).slice(0, 8).map(function (item) {
+                return {
+                    type: 'cardmenuitem',
+                    value: item.dataset.cannedId,
+                    label: item.dataset.cannedName,
+                    items: [{
+                        type: 'cardcontainer',
+                        direction: 'vertical',
+                        items: [
+                            { type: 'cardtext', text: item.dataset.cannedName, name: 'canned_name', classes: ['itflow-canned-ac-name'] },
+                            { type: 'cardtext', text: (item.dataset.cannedPreview || '').slice(0, 90), classes: ['itflow-canned-ac-preview'] }
+                        ]
+                    }]
+                };
+            }));
+        },
+        onAction: function (api, range, value) {
+            api.hide();
+            editor.selection.setRng(range);
+            editor.insertContent('');
+            if (window.itflowCannedPick) {
+                window.itflowCannedPick(pickerId, value);
+            }
+        }
+    });
+}
+
+/**
+ * @ in an internal note offers the agents who can open the ticket - its
+ * textarea carries them in data-mention-agents (ticketMentionAgentsAttr(),
+ * functions/ticket_mention.php). The list narrows as you type a name or role
+ * after the @; picking one puts in a mention the editor treats as one piece,
+ * and saving the note tells them. Only while the note is internal - the form's
+ * reply type says which - and a public reply holding mentions says they are
+ * plain text there. Called from the reply editors' setup.
+ */
+function itflowMentionAutocompleter(editor) {
+    var element = editor.getElement ? editor.getElement() : null;
+    var raw = element && element.dataset ? element.dataset.mentionAgents : '';
+    if (!raw) {
+        return;
+    }
+    var agents = [];
+    try {
+        agents = JSON.parse(raw) || [];
+    } catch (e) {
+        return;
+    }
+    var form = element.form || element.closest('form');
+
+    // Internal: the composer's Internal note, or the edit window's Internal - or no choice on the form at all
+    function internal() {
+        var picked = form ? form.querySelector('input[name="public_reply_type"]:checked, input[name="ticket_reply_type"]:checked') : null;
+        return !picked || picked.value === '0' || picked.value === 'Internal';
+    }
+
+    // The hint while it is internal; the warning when a public one holds mentions
+    function showState() {
+        if (!form) {
+            return;
+        }
+        var body = editor.getBody ? editor.getBody() : null;
+        var has = !!(body && body.querySelector('.itflow-mention'));
+        var hint = form.querySelector('[data-mention-hint]');
+        var warn = form.querySelector('[data-mention-public]');
+        if (hint) {
+            hint.hidden = !internal();
+        }
+        if (warn) {
+            warn.hidden = internal() || !has;
+        }
+    }
+
+    editor.ui.registry.addAutocompleter('itflowMention', {
+        trigger: '@',
+        minChars: 0,
+        columns: 1,
+        highlightOn: ['mention_name'],
+        fetch: function (pattern) {
+            if (!internal()) {
+                return Promise.resolve([]);
+            }
+            var words = String(pattern || '').toLowerCase().split(/\s+/).filter(Boolean);
+            return Promise.resolve(agents.filter(function (agent) {
+                var text = (agent.name + ' ' + (agent.role || '')).toLowerCase();
+                return words.every(function (word) {
+                    return text.indexOf(word) !== -1;
+                });
+            }).slice(0, 8).map(function (agent) {
+                return {
+                    type: 'cardmenuitem',
+                    value: String(agent.id),
+                    label: agent.name,
+                    items: [{
+                        type: 'cardcontainer',
+                        direction: 'horizontal',
+                        align: 'left',
+                        valign: 'middle',
+                        items: [
+                            agent.avatar
+                                ? { type: 'cardimage', src: agent.avatar, alt: '', classes: ['itflow-mention-ac-avatar'] }
+                                : { type: 'cardtext', text: agent.initials || '?', classes: ['itflow-mention-ac-initials'] },
+                            {
+                                type: 'cardcontainer',
+                                direction: 'vertical',
+                                items: [
+                                    { type: 'cardtext', text: agent.name, name: 'mention_name', classes: ['itflow-mention-ac-name'] },
+                                    { type: 'cardtext', text: agent.role || '', classes: ['itflow-mention-ac-role'] }
+                                ]
+                            }
+                        ]
+                    }]
+                };
+            }));
+        },
+        onAction: function (api, range, value) {
+            api.hide();
+            var agent = agents.filter(function (a) {
+                return String(a.id) === String(value);
+            })[0];
+            if (!agent) {
+                return;
+            }
+            editor.selection.setRng(range);
+            editor.insertContent('<span class="itflow-mention itflow-mention-u' + parseInt(agent.id, 10) + '" data-mention="' + parseInt(agent.id, 10)
+                + '" contenteditable="false">@' + editor.dom.encode(agent.name) + '</span>&nbsp;');
+            showState();
+        }
+    });
+
+    editor.on('init SetContent NodeChange input', showState);
+    if (form && !form.dataset.mentionWatch) {
+        form.dataset.mentionWatch = '1';
+        form.addEventListener('change', function (e) {
+            if (e.target && (e.target.name === 'public_reply_type' || e.target.name === 'ticket_reply_type')) {
+                showState();
+            }
+        });
+    }
+}
+
+/*
+ * Reword with AI - on an editor only when AI is set up for it and the agent's
+ * role may use it: window.itflowAi, printed by includes/footer.php from
+ * aiClientConfig() (functions/ai.php). The ticket editor asks the Tickets
+ * model. The button rewords; its menu has the other tones (shorter, more
+ * formal, friendlier, plain English, organized, just spelling and grammar)
+ * and Translate, which asks which language - the last one picked comes first
+ * next time. The answer replaces the text in one step, so Undo puts it back.
+ * A textarea's data-ai-client-id says the client it is for, for AI Usage.
+ */
+function itflowAiOn(ticket) {
+    var ai = window.itflowAi || null;
+    return !!(ai && (ticket ? ai.rewordTicket : ai.reword));
+}
+
+function itflowAiReword(editor, ticket) {
+    if (!itflowAiOn(ticket)) {
+        return;
+    }
+    var ai = window.itflowAi;
+    var buttonApi = null;
+    var say = function (text, type) {
+        editor.notificationManager.open({ text: text, type: type, timeout: type === 'success' ? 4000 : 8000 });
+    };
+    var done = {
+        reword: 'Reworded', shorter: 'Shortened', formal: 'Made more formal', friendly: 'Made friendlier', plain: 'Put in plain English',
+        structure: 'Organized', proofread: 'Spelling and grammar fixed', translate: 'Translated'
+    };
+
+    function run(tone, language) {
+        if (editor.getContent({ format: 'text' }).trim() === '') {
+            say('Write something first - Reword works on what is there.', 'info');
+            return;
+        }
+        var element = editor.getElement();
+        var clientId = element ? parseInt(element.getAttribute('data-ai-client-id') || '0', 10) : 0;
+        buttonApi.setEnabled(false);
+        editor.setProgressState(true);
+        fetch(ai.endpoint + '?ai_reword' + (ticket ? '&use_case=Tickets' : ''), {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: editor.getContent(), client_id: clientId || 0, tone: tone, language: language || '' })
+        })
+            .then(function (response) {
+                return response.json().catch(function () {
+                    throw new Error('HTTP ' + response.status);
+                });
+            })
+            .then(function (data) {
+                // Leave the user's text alone if it failed
+                if (data.error || !data.rewordedText) {
+                    say(data.error || 'Could not reword the text.', 'error');
+                    return;
+                }
+                editor.undoManager.add();
+                editor.undoManager.transact(function () {
+                    editor.setContent(data.rewordedText);
+                });
+                say((done[tone] || 'Reworded') + (tone === 'translate' ? ' into ' + language : '') + ' - Undo puts your words back.', 'success');
+            })
+            .catch(function () {
+                say('Could not reach ITFlow to reword it - try again.', 'error');
+            })
+            .finally(function () {
+                editor.setProgressState(false);
+                buttonApi.setEnabled(true);
+            });
+    }
+
+    function translate() {
+        var languages = ai.languages || ['English'];
+        var last = '';
+        try {
+            last = localStorage.getItem('itflowAiLanguage') || '';
+        } catch (e) {
+            last = '';
+        }
+        editor.windowManager.open({
+            title: 'Translate with AI',
+            body: {
+                type: 'panel',
+                items: [{ type: 'selectbox', name: 'language', label: 'Into', items: languages.map(function (language) { return { text: language, value: language }; }) }]
+            },
+            initialData: { language: languages.indexOf(last) >= 0 ? last : languages[0] },
+            buttons: [{ type: 'cancel', text: 'Cancel' }, { type: 'submit', text: 'Translate', primary: true }],
+            onSubmit: function (dialog) {
+                var language = dialog.getData().language;
+                dialog.close();
+                try {
+                    localStorage.setItem('itflowAiLanguage', language);
+                } catch (e) {
+                    // Remembering it is only a convenience
+                }
+                run('translate', language);
+            }
+        });
+    }
+
+    editor.ui.registry.addSplitButton('reword', {
+        icon: 'ai',
+        tooltip: 'Reword with AI',
+        onAction: function () {
+            run('reword');
+        },
+        onItemAction: function (api, value) {
+            if (value === 'translate') {
+                translate();
+            } else {
+                run(value);
+            }
+        },
+        fetch: function (callback) {
+            var tones = ai.tones || { reword: 'Reword' };
+            callback(Object.keys(tones).map(function (tone) {
+                return { type: 'choiceitem', text: tones[tone], value: tone };
+            }));
+        },
+        onSetup: function (api) {
+            buttonApi = api;
+            return function () {};
+        }
+    });
+
+    // Draft a reply - on the ticket reply editor, whose textarea says the ticket
+    var element = editor.getElement();
+    var ticketId = element ? parseInt(element.getAttribute('data-ai-ticket-id') || '0', 10) : 0;
+    if (ticket && ticketId && ai.draft) {
+        itflowAiDraft(editor, ticketId, say);
+    }
+}
+
+/*
+ * Draft with AI - the next reply on the ticket, from what the agent has typed
+ * so far (notes, a line or nothing), for who will read it: the reply type
+ * picked in its form - an internal note, a public note or an email. It
+ * replaces the editor's text in one step, so Undo puts it back.
+ */
+function itflowAiDraft(editor, ticketId, say) {
+    var buttonApi = null;
+    var types = { '0': 'internal', '1': 'public', '2': 'email', '3': 'text' };
+    editor.ui.registry.addButton('aidraft', {
+        icon: 'ai-prompt',
+        text: 'Draft',
+        tooltip: 'Draft the reply with AI - from your notes, if you have typed some',
+        onAction: function () {
+            var form = editor.getElement().closest('form');
+            var picked = form ? form.querySelector('input[name="public_reply_type"]:checked') : null;
+            var notes = editor.getContent({ format: 'text' }).trim() === '' ? '' : editor.getContent();
+            buttonApi.setEnabled(false);
+            editor.setProgressState(true);
+            fetch(window.itflowAi.endpoint + '?ai_ticket_draft', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ticket_id: ticketId, notes: notes, type: types[picked ? picked.value : '2'] || 'email' })
+            })
+                .then(function (response) {
+                    return response.json().catch(function () {
+                        throw new Error('HTTP ' + response.status);
+                    });
+                })
+                .then(function (data) {
+                    if (data.error || !data.html) {
+                        say(data.error || 'Could not draft it.', 'error');
+                        return;
+                    }
+                    editor.undoManager.add();
+                    editor.undoManager.transact(function () {
+                        editor.setContent(data.html);
+                    });
+                    say('Drafted - read it through before it goes. Undo puts back what was there.', 'success');
+                })
+                .catch(function () {
+                    say('Could not reach ITFlow to draft it - try again.', 'error');
+                })
+                .finally(function () {
+                    editor.setProgressState(false);
+                    buttonApi.setEnabled(true);
+                });
+        },
+        onSetup: function (api) {
+            buttonApi = api;
+            return function () {};
+        }
+    });
+}
+
+/**
  * TinyMCE skin options for the current colour mode.
  *
  * TinyMCE renders its chrome in its own DOM and its content inside an iframe,
@@ -55,7 +416,10 @@ function itflowTinyMceSkin() {
             'font-size:' + body.fontSize + ';' +
         '}' +
         'a{color:' + v('--itflow-accent', '#007bff') + ';}' +
-        'table td,table th{border-color:' + v('--bs-border-color', '#dee2e6') + ';}';
+        'table td,table th{border-color:' + v('--bs-border-color', '#dee2e6') + ';}' +
+        // An @mention (functions/ticket_mention.php) - as it shows on the ticket
+        '.itflow-mention{color:' + v('--itflow-accent', '#007bff') + ';background-color:color-mix(in srgb,' + v('--itflow-accent', '#007bff') + ' 12%,transparent);' +
+            'border-radius:.25rem;padding:0 .25em;font-weight:500;white-space:nowrap;}';
 
     return {
         skin: dark ? 'oxide-dark' : 'oxide',
@@ -159,22 +523,20 @@ function itflowInit() {
         }, 5000);
     })();
 
-    // Enhance any select that is not enhanced yet. On a normal page load
-    // js/tom_select.js has already done the work and every element here is
-    // guarded, so this is a no-op; it earns its place on ajax modals, whose
-    // markup does not exist until includes/modal_footer.php re-executes this
-    // file. Scoped to `select.select2` deliberately - a bare '.select2' also
-    // matches the .ts-wrapper divs left by earlier enhancement, because Tom
-    // Select copies the source element's classes onto them. See
-    // js/tom_select.js.
-    itflowStep('tom-select', function () {
-        document.querySelectorAll('select.select2').forEach(function (el) {
-            initTomSelect(el);
-        });
+    // Any select2 field not picked up yet. js/itflow_select.js has normally
+    // done them all already and enhances new ones as they arrive, so this is
+    // a belt-and-braces pass that finds nothing to do.
+    itflowStep('select', function () {
+        itflowSelectAll(document);
     });
 
+    // The editor isn't loaded everywhere this file is - setup/index.php has none -
+    // and a bare tinymce there threw before the password eyes and copy buttons below
+    // were wired up. Where it is absent the four inits have nothing to do.
+    const itflowTinyMce = typeof tinymce !== 'undefined' ? tinymce : { init: function () {} };
+
     // Initialize TinyMCE
-    tinymce.init({
+    itflowTinyMce.init({
         ...itflowTinyMceSkin(),
         selector: '.tinymce-simple',
         browser_spellcheck: true,
@@ -205,14 +567,6 @@ function itflowInit() {
         plugins: 'link image lists table code codesample fullscreen autoresize',
         setup: function (editor) {
             editor.on('init', function() {
-                window.onbeforeunload = function() {
-                    // If editor is dirty AND not inside a visible modal → warn
-                    const inVisibleModal = editor.getContainer()?.closest('.modal.show');
-                    if (!inVisibleModal && editor.isDirty()) {
-                        return "You have unsaved changes. Are you sure you want to leave?";
-                    }
-                };
-
                 // When the modal closes, mark editor clean
                 const modal = editor.getContainer()?.closest('.modal');
                 if (modal) {
@@ -227,9 +581,9 @@ function itflowInit() {
     });
 
     // Initialize TinyMCE with AI
-    tinymce.init({
+    // Documents, articles and the like - in a window, and on a page of their own below
+    const itflowDocumentEditor = {
         ...itflowTinyMceSkin(),
-        selector: '.tinymce',
         browser_spellcheck: true,
         contextmenu: false,
         resize: true,
@@ -239,7 +593,9 @@ function itflowInit() {
         branding: false,
         menubar: false,
         statusbar: false,
+        // Reword first, where it is there - in a narrow editor the end of the toolbar folds away
         toolbar: [
+            ...(itflowAiOn(false) ? [{ name: 'ai', items: ['reword'] }] : []),
             { name: 'styles', items: ['styles'] },
             { name: 'formatting', items: ['bold', 'italic', 'forecolor'] },
             { name: 'link', items: ['link'] },
@@ -248,7 +604,7 @@ function itflowInit() {
             { name: 'indentation', items: ['outdent', 'indent'] },
             { name: 'table', items: ['table'] },
             { name: 'extra', items: ['code', 'fullscreen'] },
-            { name: 'ai', items: ['reword', 'undo', 'redo'] }
+            { name: 'history', items: ['undo', 'redo'] }
         ],
         mobile: {
             menubar: false,
@@ -259,15 +615,9 @@ function itflowInit() {
         plugins: 'link image lists table code codesample fullscreen autoresize',
         license_key: 'gpl',
         setup: function(editor) {
+            itflowCannedAutocompleter(editor);
+            itflowMentionAutocompleter(editor);
             editor.on('init', function() {
-                window.onbeforeunload = function() {
-                    // If editor is dirty AND not inside a visible modal → warn
-                    const inVisibleModal = editor.getContainer()?.closest('.modal.show');
-                    if (!inVisibleModal && editor.isDirty()) {
-                        return "You have unsaved changes. Are you sure you want to leave?";
-                    }
-                };
-
                 // When the modal closes, mark editor clean
                 const modal = editor.getContainer()?.closest('.modal');
                 if (modal) {
@@ -278,78 +628,35 @@ function itflowInit() {
                 }
             });
 
-            var rewordButtonApi;
+            itflowAiReword(editor, false);
+        }
+    };
+    itflowTinyMce.init({ ...itflowDocumentEditor, selector: '.tinymce' });
 
-            editor.ui.registry.addButton('reword', {
-                icon: 'ai',
-                tooltip: 'Reword Text',
-                onAction: function() {
-                    var content = editor.getContent();
-
-                    // Disable the Reword button
-                    rewordButtonApi.setEnabled(false);
-
-                    // Show the progress indicator
-                    editor.setProgressState(true);
-
-                    fetch('ajax.php?ai_reword', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                        },
-                        body: JSON.stringify({ text: content }),
-                    })
-                        .then(response => {
-                            if (!response.ok) {
-                                throw new Error('Network response was not ok');
-                            }
-                            return response.json();
-                        })
-                        .then(data => {
-                            editor.setProgressState(false);
-                            rewordButtonApi.setEnabled(true);
-
-                            // Leave the user's text alone if the reword failed
-                            if (data.error || !data.rewordedText) {
-                                editor.notificationManager.open({
-                                    text: data.error || 'Could not reword the text.',
-                                    type: 'error',
-                                    timeout: 8000
-                                });
-                                return;
-                            }
-
-                            editor.undoManager.transact(function() {
-                                editor.setContent(data.rewordedText);
-                            });
-
-                            editor.notificationManager.open({
-                                text: 'Text reworded successfully!',
-                                type: 'success',
-                                timeout: 3000
-                            });
-                        })
-                        .catch(error => {
-                            console.error('Error:', error);
-                            editor.setProgressState(false);
-                            rewordButtonApi.setEnabled(true);
-                            editor.notificationManager.open({
-                                text: 'An error occurred while rewording the text.',
-                                type: 'error',
-                                timeout: 5000
-                            });
-                        });
-                },
-                onSetup: function(buttonApi) {
-                    rewordButtonApi = buttonApi;
-                    return function() {};
+    // A document edited on its own page (agent/document_edit.php): the editor fills the window
+    // below the fields and scrolls inside itself, so the toolbar never scrolls away
+    itflowTinyMce.init({
+        ...itflowDocumentEditor,
+        selector: '.tinymce-page',
+        plugins: 'link image lists table code codesample fullscreen',
+        min_height: 420,
+        max_height: undefined,
+        resize: false,
+        setup: function (editor) {
+            itflowDocumentEditor.setup(editor);
+            function fit() {
+                const box = editor.getContainer();
+                if (box && !editor.plugins.fullscreen?.isFullscreen()) {
+                    box.style.height = Math.max(420, window.innerHeight - box.getBoundingClientRect().top - 24) + 'px';
                 }
-            });
+            }
+            editor.on('init', fit);
+            window.addEventListener('resize', fit);
         }
     });
 
     // Initialize TinyMCE AI for Tickets
-    tinymce.init({
+    itflowTinyMce.init({
         ...itflowTinyMceSkin(),
         selector: '.tinymceTicket',
         browser_spellcheck: true,
@@ -362,24 +669,26 @@ function itflowInit() {
         menubar: false,
         statusbar: false,
         toolbar: [
+            ...(itflowAiOn(true) ? [{ name: 'ai', items: ['aidraft', 'reword'] }] : []),
             { name: 'styles', items: ['styles'] },
             { name: 'formatting', items: ['bold', 'italic', 'forecolor'] },
             { name: 'link', items: ['link'] },
             { name: 'lists', items: ['bullist', 'numlist'] },
             { name: 'indentation', items: ['outdent', 'indent'] },
-            { name: 'ai', items: ['reword', 'undo', 'redo'] },
+            { name: 'history', items: ['undo', 'redo'] },
             { name: 'custom', items: ['redactButton'] },
             { name: 'code', items: ['code'] },
         ],
         mobile: {
             menubar: false,
             toolbar: [
+                ...(itflowAiOn(true) ? [{ name: 'ai', items: ['aidraft', 'reword'] }] : []),
                 { name: 'styles', items: ['styles'] },
                 { name: 'formatting', items: ['bold', 'italic', 'forecolor'] },
                 { name: 'link', items: ['link'] },
                 { name: 'lists', items: ['bullist', 'numlist'] },
                 { name: 'indentation', items: ['outdent', 'indent'] },
-                { name: 'ai', items: ['reword', 'undo', 'redo'] },
+                { name: 'history', items: ['undo', 'redo'] },
                 { name: 'custom', items: ['redactButton'] },
                 { name: 'code', items: ['code'] },
             ],
@@ -388,15 +697,9 @@ function itflowInit() {
         plugins: 'link image lists table code codesample fullscreen autoresize code',
         license_key: 'gpl',
         setup: function(editor) {
+            itflowCannedAutocompleter(editor);
+            itflowMentionAutocompleter(editor);
             editor.on('init', function() {
-                window.onbeforeunload = function() {
-                    // If editor is dirty AND not inside a visible modal → warn
-                    const inVisibleModal = editor.getContainer()?.closest('.modal.show');
-                    if (!inVisibleModal && editor.isDirty()) {
-                        return "You have unsaved changes. Are you sure you want to leave?";
-                    }
-                };
-
                 // When the modal closes, mark editor clean
                 const modal = editor.getContainer()?.closest('.modal');
                 if (modal) {
@@ -407,64 +710,7 @@ function itflowInit() {
                 }
             });
 
-            var rewordButtonApi;
-
-            editor.ui.registry.addButton('reword', {
-                icon: 'ai',
-                tooltip: 'Reword Text',
-                onAction: function() {
-                    var content = editor.getContent();
-                    rewordButtonApi.setEnabled(false);
-                    editor.setProgressState(true);
-
-                    fetch('ajax.php?ai_reword&use_case=Tickets', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ text: content }),
-                    })
-                        .then(response => {
-                            if (!response.ok) throw new Error('Network response was not ok');
-                            return response.json();
-                        })
-                        .then(data => {
-                            editor.setProgressState(false);
-                            rewordButtonApi.setEnabled(true);
-
-                            // Leave the user's text alone if the reword failed
-                            if (data.error || !data.rewordedText) {
-                                editor.notificationManager.open({
-                                    text: data.error || 'Could not reword the text.',
-                                    type: 'error',
-                                    timeout: 8000
-                                });
-                                return;
-                            }
-
-                            editor.undoManager.transact(function() {
-                                editor.setContent(data.rewordedText);
-                            });
-                            editor.notificationManager.open({
-                                text: 'Text reworded successfully!',
-                                type: 'success',
-                                timeout: 3000
-                            });
-                        })
-                        .catch(error => {
-                            console.error('Error:', error);
-                            editor.setProgressState(false);
-                            rewordButtonApi.setEnabled(true);
-                            editor.notificationManager.open({
-                                text: 'An error occurred while rewording the text.',
-                                type: 'error',
-                                timeout: 5000
-                            });
-                        });
-                },
-                onSetup: function(buttonApi) {
-                    rewordButtonApi = buttonApi;
-                    return function() {};
-                }
-            });
+            itflowAiReword(editor, true);
 
             editor.ui.registry.addButton('redactButton', {
                 icon: 'permanent-pen',
@@ -475,7 +721,7 @@ function itflowInit() {
                         var newContent = '<span style="font-weight: bold; color: red;">[REDACTED]</span>';
                         editor.selection.setContent(newContent);
                     } else {
-                        alert('Please select a word to redact');
+                        itflowToast('Select the text to redact first', 'warning');
                     }
                 }
             });
@@ -483,7 +729,7 @@ function itflowInit() {
     });
 
     // Initialize TinyMCE Redact-only
-    tinymce.init({
+    itflowTinyMce.init({
         ...itflowTinyMceSkin(),
         selector: '.tinymceRedact',
         browser_spellcheck: true,
@@ -507,14 +753,6 @@ function itflowInit() {
         setup: function(editor) {
 
             editor.on('init', function() {
-                window.onbeforeunload = function() {
-                    // If editor is dirty AND not inside a visible modal → warn
-                    const inVisibleModal = editor.getContainer()?.closest('.modal.show');
-                    if (!inVisibleModal && editor.isDirty()) {
-                        return "You have unsaved changes. Are you sure you want to leave?";
-                    }
-                };
-
                 // When the modal closes, mark editor clean
                 const modal = editor.getContainer()?.closest('.modal');
                 if (modal) {
@@ -539,7 +777,7 @@ function itflowInit() {
                         var newContent = '<span style="font-weight: bold; color: red;">[REDACTED]</span>';
                         editor.selection.setContent(newContent);
                     } else {
-                        alert('Please select a word to redact');
+                        itflowToast('Select the text to redact first', 'warning');
                     }
                 }
             });
@@ -559,33 +797,11 @@ function itflowInit() {
         });
     });
 
-    // Data Input Mask
-    // IMask replaces jquery.inputmask. Only two aliases were ever used.
-    document.querySelectorAll('[data-mask]').forEach(function (el) {
-        if (el.dataset.imaskReady) {
-            return;
-        }
-        el.dataset.imaskReady = '1';
-        var spec = el.getAttribute('data-inputmask') || '';
-        if (spec.indexOf('ip') !== -1) {
-            IMask(el, {
-                mask: 'a.b.c.d',
-                blocks: {
-                    a: { mask: IMask.MaskedRange, from: 0, to: 255 },
-                    b: { mask: IMask.MaskedRange, from: 0, to: 255 },
-                    c: { mask: IMask.MaskedRange, from: 0, to: 255 },
-                    d: { mask: IMask.MaskedRange, from: 0, to: 255 }
-                },
-                lazy: true
-            });
-        } else if (spec.indexOf('mac') !== -1) {
-            IMask(el, {
-                mask: 'HH:HH:HH:HH:HH:HH',
-                definitions: { H: /[0-9a-fA-F]/ },
-                prepare: function (s) { return s.toUpperCase(); },
-                lazy: true
-            });
-        }
+    // Data Input Mask - the IP and MAC fields on the asset form
+    // (data-inputmask="'alias': 'ip'" / 'mac', with data-mask). ITFlow's own
+    // code, itflowInputMask() further down, in place of IMask.
+    itflowStep('input-masks', function () {
+        document.querySelectorAll('[data-mask]').forEach(itflowInputMask);
     });
 
     // Password reveal. Replaces Show-Hide-Passwords-Bootstrap-4, which has no Bootstrap 5
@@ -634,22 +850,52 @@ function itflowInit() {
         });
     });
 
-    // Bootstrap 4 needed _enforceFocus patched out so ClipboardJS could reach
-    // its textarea inside a modal. Bootstrap 5 registers no jQuery plugin, so
-    // the old $.fn.modal line threw and killed everything below it. If copying
-    // from inside a modal ever misbehaves, ClipboardJS's `container` option is
-    // the lever, not a Bootstrap patch.
-
-    // Clipboard
+    // Copy buttons: any element with class="clipboardjs" and its text in
+    // data-clipboard-text, or the field to copy from in data-clipboard-target.
+    // That is ClipboardJS's markup contract, kept so none of the call sites
+    // change - the library itself is no longer used here. Beside a value they
+    // are the small .itflow-copy icon that shows when its row is pointed at
+    // (css/itflow_custom.css); beside an input, an input-group button.
+    //
+    // ClipboardJS copies by selecting a hidden textarea. Under Bootstrap 5 that
+    // textarea has to be inside the open modal or the focus trap pulls focus
+    // back out before the copy runs, so e5d1fe2 pinned ClipboardJS's `container`
+    // to the last .modal on the page. A container is fixed for the life of the
+    // instance, though, and the last .modal was usually the wrong one: a HIDDEN
+    // modal on any page that includes one up front (invoice, credentials, asset,
+    // contact), and a DETACHED one everywhere else once any ajax modal had been
+    // opened and closed - the notifications bell included. A hidden or detached
+    // textarea holds no selection, so nothing was copied, and since ClipboardJS
+    // reports success from the text rather than from the copy itself, all of
+    // those clicks still flashed "Copied!".
+    //
+    // So this resolves everything at click time. Bound once on document, as this
+    // file re-runs on every ajax modal open.
     itflowStep('clipboard', function () {
-        var clipboard = new ClipboardJS('.clipboardjs');
+        itflowBindOnce('itflowCopy', 'click', '.clipboardjs', function (e) {
+            // Copy Guest URL (invoice, quote) is an <a href="#"> - without this
+            // every copy also jumped the page back to the top.
+            e.preventDefault();
 
-        clipboard.on('success', function(e) {
-            flashTooltip(e.trigger, 'Copied!');
-        });
+            const trigger = this;
+            const target = itflowCopyFeedbackTarget(trigger);
+            // data-clipboard-target="input[name=uri]" copies what is in that
+            // field now - in its own input group first - rather than the value
+            // the page was drawn with, so an edited field copies the edit
+            const source = trigger.getAttribute('data-clipboard-target');
+            const field = source ? ((trigger.closest('.input-group') || document).querySelector(source) || document.querySelector(source)) : null;
+            const text = field ? (field.value || '') : (trigger.getAttribute('data-clipboard-text') || '');
 
-        clipboard.on('error', function(e) {
-            flashTooltip(e.trigger, 'Failed!');
+            // An empty field would otherwise wipe whatever is on the clipboard
+            if (text === '') {
+                flashTooltip(target, 'Nothing to copy');
+                return;
+            }
+
+            itflowCopyText(text, trigger).then(
+                function () { flashTooltip(target, 'Copied!'); },
+                function () { flashTooltip(target, 'Failed!'); }
+            );
         });
     });
 
@@ -658,11 +904,6 @@ function itflowInit() {
         document.querySelectorAll('[data-bs-toggle="popover"]').forEach(function (el) {
             bootstrap.Popover.getOrCreateInstance(el);
         });
-    });
-
-    // Data Tables
-    itflowStep('datatables', function () {
-        new DataTable('.dataTables');
     });
 
     // Phone inputs
@@ -716,27 +957,282 @@ itflowBindOnce('itflowModalFocus', 'shown.bs.modal', '.modal', function () {
     if (this.querySelector('[autofocus]')) {
         return;
     }
-    this.focus();
+    const modal = this;
+    modal.focus();
+    // AdminLTE's own shown handler runs after this one and puts focus on the first
+    // button - the X - so take it back once the handlers are done
+    setTimeout(function () {
+        if (document.activeElement && document.activeElement.matches('.btn-close') && modal.contains(document.activeElement)) {
+            modal.focus();
+        }
+    }, 0);
 });
 
-itflowBindOnce('itflowAllDay', 'change', '.event-all-day-toggle', function () {
-
-    const allDay = this.checked;
-    const timeFields = document.getElementById(this.id.replace(/_all_day$/, '_time_fields'));
-
-    if (!timeFields) {
+/**
+ * A window opened over another - the + beside a category picker opens the
+ * category window over the form - goes above it with its backdrop, so the
+ * form underneath is dimmed rather than drawn over the new window's shade.
+ * Bootstrap gives every modal the same z-index. Closing the top one takes the
+ * page's modal-open class off, so it is put back while one is still open.
+ */
+itflowBindOnce('itflowModalStack', 'show.bs.modal', '.modal', function () {
+    const below = document.querySelectorAll('.modal.show').length;
+    if (!below) {
         return;
     }
-
-    timeFields.classList.toggle('d-none', allDay);
-
-    timeFields.querySelectorAll('input').forEach(function (field) {
-        if (allDay) {
-            field.removeAttribute('required');
-        } else {
-            field.setAttribute('required', 'required');
+    const z = 1055 + 20 * below;
+    this.style.zIndex = z;
+    // Bootstrap adds the backdrop straight after this event
+    setTimeout(function () {
+        const backdrops = document.querySelectorAll('.modal-backdrop');
+        if (backdrops.length) {
+            backdrops[backdrops.length - 1].style.zIndex = z - 5;
         }
     });
+});
+itflowBindOnce('itflowModalStackHidden', 'hidden.bs.modal', '.modal', function () {
+    if (document.querySelector('.modal.show')) {
+        document.body.classList.add('modal-open');
+    }
+});
+
+/**
+ * A window with something typed in it asks before it closes on a click outside it, Escape, its X
+ * or Cancel - what was typed would be gone. Only text typed into a form that saves (method post)
+ * counts, and only if it differs from what the field held when it was first clicked into, or an
+ * editor in the window has changes. Saving, and a script closing the window after a save, never
+ * ask: the question is only put when the person asked for the window to close.
+ */
+if (!window.itflowWindowGuard) {
+    window.itflowWindowGuard = true;
+
+    const itflowGuardFields = new WeakMap(); // window -> the fields typed in
+    const itflowGuardBefore = new WeakMap(); // field -> its value when first clicked into
+    let itflowCloseAsked = null;              // the window the person last asked to close, and when
+
+    const itflowGuardTyped = function (el) {
+        return !!(el && el.matches && el.matches('input, textarea')
+            && !el.matches('[type=hidden], [type=checkbox], [type=radio], [type=search], [type=file], [type=button], [type=submit], [type=reset], [readonly], [data-no-guard]')
+            && el.form && (el.form.getAttribute('method') || '').toLowerCase() === 'post'
+            && !el.closest('.itflow-select'));
+    };
+
+    document.addEventListener('focusin', function (e) {
+        const el = e.target;
+        const modal = el.closest ? el.closest('.modal') : null;
+        if (!modal || !itflowGuardTyped(el) || itflowGuardBefore.has(el)) {
+            return;
+        }
+        itflowGuardBefore.set(el, el.value);
+        if (!itflowGuardFields.has(modal)) {
+            itflowGuardFields.set(modal, new Set());
+        }
+        itflowGuardFields.get(modal).add(el);
+    });
+
+    const itflowGuardChanged = function (modal) {
+        const fields = itflowGuardFields.get(modal);
+        if (fields) {
+            for (const el of fields) {
+                if (el.isConnected && modal.contains(el) && el.value !== itflowGuardBefore.get(el)) {
+                    return true;
+                }
+            }
+        }
+        if (window.tinymce) {
+            return tinymce.get().some(function (editor) {
+                const el = editor.getElement();
+                return el && modal.contains(el) && el.form && (el.form.getAttribute('method') || '').toLowerCase() === 'post' && editor.isDirty();
+            });
+        }
+        return false;
+    };
+
+    const itflowAskedToClose = function (modal) {
+        if (modal) {
+            itflowCloseAsked = { modal: modal, at: Date.now() };
+        }
+    };
+    // A click on the shade around the window, its X or Cancel, or Escape
+    document.addEventListener('mousedown', function (e) {
+        if (e.target.classList && e.target.classList.contains('modal')) {
+            itflowAskedToClose(e.target);
+        }
+    }, true);
+    document.addEventListener('click', function (e) {
+        const dismiss = e.target.closest ? e.target.closest('[data-bs-dismiss="modal"]') : null;
+        if (dismiss) {
+            itflowAskedToClose(dismiss.closest('.modal'));
+        }
+    }, true);
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') {
+            const open = document.querySelectorAll('.modal.show');
+            itflowAskedToClose(open[open.length - 1]);
+        }
+    }, true);
+
+    document.addEventListener('hide.bs.modal', function (e) {
+        const modal = e.target;
+        if (!modal.classList || !modal.classList.contains('modal')) {
+            return;
+        }
+        if (modal.dataset.itflowDiscard === '1') {
+            delete modal.dataset.itflowDiscard;
+            return;
+        }
+        const asked = itflowCloseAsked;
+        itflowCloseAsked = null;
+        if (!asked || asked.modal !== modal || Date.now() - asked.at > 1500) {
+            return;
+        }
+        // Escape on the question itself closes the question, not the window under it
+        if (typeof Swal !== 'undefined' && Swal.isVisible()) {
+            e.preventDefault();
+            return;
+        }
+        if (!itflowGuardChanged(modal)) {
+            return;
+        }
+        e.preventDefault();
+        const discard = function () {
+            modal.dataset.itflowDiscard = '1';
+            bootstrap.Modal.getOrCreateInstance(modal).hide();
+        };
+        if (typeof Swal === 'undefined') {
+            if (window.confirm('Discard what you typed in this window?')) {
+                discard();
+            }
+            return;
+        }
+        Swal.fire({
+            theme: document.documentElement.getAttribute('data-bs-theme') === 'dark' ? 'dark' : 'light',
+            // Inside the window, so its focus trap leaves the question's buttons alone
+            target: modal,
+            title: 'Discard your changes?',
+            text: "What you typed in this window hasn't been saved.",
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: 'Discard',
+            cancelButtonText: 'Keep editing',
+            reverseButtons: true,
+            focusCancel: true,
+            buttonsStyling: false,
+            customClass: {
+                confirmButton: 'btn btn-danger mx-1',
+                cancelButton: 'btn btn-secondary mx-1'
+            }
+        }).then(function (result) {
+            if (result.isConfirmed) {
+                discard();
+            }
+        });
+    });
+}
+
+/**
+ * A required field left empty on a tab that isn't showing - the Ticket tab of
+ * a template while Sets up is open, a fill-in on Details while Tasks is -
+ * would stop the form going with nothing to see: the browser can't point at
+ * a field it can't show. Its tab is opened, so the browser's message lands on
+ * it. 'invalid' doesn't bubble, hence the capture.
+ */
+if (!window.itflowInvalidTab) {
+    window.itflowInvalidTab = true;
+    document.addEventListener('invalid', function (e) {
+        const pane = e.target.closest ? e.target.closest('.tab-pane') : null;
+        if (!pane || pane.classList.contains('active') || !pane.id || !window.bootstrap) {
+            return;
+        }
+        const scope = pane.closest('form, .modal, .tab-content') || document;
+        const root = scope.parentElement || document;
+        const trigger = root.querySelector('[data-bs-toggle][href="#' + pane.id + '"], [data-bs-toggle][data-bs-target="#' + pane.id + '"]');
+        if (trigger) {
+            bootstrap.Tab.getOrCreateInstance(trigger).show();
+        }
+    }, true);
+}
+
+/**
+ * The + beside a category picker (categoryAddButtonHtml()): note which
+ * picker it is beside, for js/category_form.js to put the new category in.
+ */
+itflowBindOnce('itflowCategoryAdd', 'click', '[data-category-add]', function () {
+    const group = this.closest('.input-group') || this.parentElement;
+    window.itflowCategoryTarget = group ? group.querySelector('select') : null;
+});
+
+/**
+ * Warn before leaving the page with unsaved editor content.
+ *
+ * Each TinyMCE config used to assign window.onbeforeunload for its own editor.
+ * That is a single slot, so whichever editor initialised last owned it. Opening
+ * any ajax modal with an editor (Edit Ticket, Edit Reply) handed the slot to the
+ * modal's editor, and once that modal closed nothing guarded the page's own
+ * editor - a half-written ticket reply was lost on the next link click with no
+ * prompt. One listener now checks every live editor.
+ *
+ * Editors inside an open modal are skipped, as before: the modal is where that
+ * work gets submitted or discarded. Editors from a closed ajax modal are removed
+ * by js/ajax_modal.js, so tinymce.get() no longer returns them. So is one whose
+ * text is kept as a draft (data-draft-kept - the ticket reply, agent/js/ticket_reply_extras.js),
+ * where leaving loses nothing.
+ *
+ * Flagged on window because modal_footer.php re-loads this file on every ajax
+ * modal open.
+ */
+if (!window.itflowEditorUnloadGuard) {
+    window.itflowEditorUnloadGuard = true;
+    window.addEventListener('beforeunload', function (e) {
+        if (typeof tinymce === 'undefined') {
+            return;
+        }
+        const unsaved = tinymce.get().some(function (editor) {
+            const inVisibleModal = editor.getContainer()?.closest('.modal.show');
+            const keptAsDraft = editor.getElement()?.dataset.draftKept === '1';
+            return !inVisibleModal && !keptAsDraft && editor.isDirty();
+        });
+        if (unsaved) {
+            e.preventDefault();
+            e.returnValue = '';
+        }
+    });
+}
+
+/**
+ * Let TinyMCE's popups take focus inside a modal.
+ *
+ * TinyMCE renders its "..." overflow drawer, menus, colour picker and dialogs
+ * (link, source code, table) in .tox-tinymce-aux, appended to <body> - outside
+ * the modal. Bootstrap 5's focus trap pulls any focus outside the open modal
+ * back to its first focusable element (the header X), so the drawer closed as
+ * soon as it opened and the link dialog would not take typing. Bootstrap 4 was
+ * fine only because this file used to no-op _enforceFocus.
+ *
+ * Order matters: this is bound once at first load, and Bootstrap adds its own
+ * focusin listener each time a modal opens, so this one always runs first and
+ * stopImmediatePropagation keeps Bootstrap's from firing. The trap still holds
+ * for everything else.
+ */
+itflowBindOnce('itflowTinyMceFocus', 'focusin', '.tox-tinymce-aux', function (e) {
+    e.stopImmediatePropagation();
+});
+
+// A PIN or code shown as dots (.itflow-secret) - the eye beside it shows it, and again hides it
+itflowBindOnce('itflowSecret', 'click', '.itflow-secret-toggle', function (e) {
+    e.preventDefault();
+    const secret = this.closest('.itflow-secret');
+    if (!secret) {
+        return;
+    }
+    const shown = secret.classList.toggle('is-shown');
+    const icon = this.querySelector('i');
+    if (icon) {
+        icon.classList.toggle('fa-eye', !shown);
+        icon.classList.toggle('fa-eye-slash', shown);
+    }
+    this.setAttribute('title', shown ? 'Hide' : 'Show');
+    this.setAttribute('aria-pressed', shown ? 'true' : 'false');
 });
 
 /*
@@ -824,12 +1320,141 @@ function flashTooltip(button, message) {
     }, 1000);
 }
 
-/*
- * The Tom Select layer (initTomSelect / refreshTomSelect / clearTomSelect /
- * setTomSelectValue) lives in js/tom_select.js, which footer.php loads right
- * after the library so the enhancement happens before the page's heavy libs
- * are parsed. Those functions are global; this file only calls them.
+/**
+ * Copy text to the clipboard. Resolves once it is really there and rejects
+ * when it could not be written, so callers can flash "Copied!" or "Failed!"
+ * honestly.
+ *
+ * The async Clipboard API involves no selection and no focus, so no modal's
+ * focus trap can get in its way. Browsers only offer it in a secure context
+ * (HTTPS or localhost), so a plain-HTTP install falls back to a textarea and
+ * execCommand('copy') - placed inside the trigger's own modal, worked out now
+ * rather than in advance.
  */
+/**
+ * The IP and MAC address masks, for an input with data-mask and
+ * data-inputmask="'alias': 'ip'" or "'alias': 'mac'". Bound once per field -
+ * app.js re-runs on every ajax modal open.
+ *
+ * IP: each keystroke or paste is kept only if the whole value is still on its
+ * way to an IPv4 address - octets 0-255, leading zeros allowed, a partial value
+ * like "10.0." fine - otherwise the field goes back to what it was. Tested on
+ * the whole value rather than per octet, so 10.0.0.1 is typed as it reads, not
+ * as 010.000.000.001. interface_ip / asset_ip are varchar(200) and hold free
+ * text as well - 'DHCP' is written there by the checkbox on these same modals -
+ * so a field that opens with anything but digits and dots is left alone.
+ *
+ * MAC: whatever is typed or pasted is cut down to its hex digits, upper-cased
+ * and grouped in pairs - 001a2b3c4d5e, 00-1a-2b-3c-4d-5e and 001a.2b3c.4d5e
+ * all become 00:1A:2B:3C:4D:5E. A colon appears once the next pair is started.
+ * A field that opens holding something other than a MAC address (a note, say)
+ * is left alone too, rather than cut down to whatever hex digits it holds.
+ */
+function itflowInputMask(el) {
+    if (el.dataset.maskReady) {
+        return;
+    }
+    el.dataset.maskReady = '1';
+    const spec = el.getAttribute('data-inputmask') || '';
+
+    if (spec.indexOf('ip') !== -1) {
+        if (el.value && !/^[\d.]*$/.test(el.value)) {
+            return;
+        }
+        const octet = '(25[0-5]|2[0-4]\\d|[01]?\\d\\d?)';
+        const octet3 = '(' + octet + '(\\.' + octet + '?)?)?';
+        const octet2 = '(' + octet + '(\\.' + octet3 + ')?)?';
+        const ip = new RegExp('^(' + octet + '(\\.' + octet2 + ')?)?$');
+        let good = ip.test(el.value) ? el.value : '';
+        el.addEventListener('input', function () {
+            if (ip.test(el.value)) {
+                good = el.value;
+                return;
+            }
+            const caret = Math.max(0, (el.selectionStart || 0) - (el.value.length - good.length));
+            el.value = good;
+            el.setSelectionRange(caret, caret);
+        });
+    } else if (spec.indexOf('mac') !== -1) {
+        const format = function (value) {
+            return value.replace(/[^0-9a-fA-F]/g, '').slice(0, 12).toUpperCase().replace(/(..)(?=.)/g, '$1:');
+        };
+        if (el.value && !/^[0-9a-fA-F:.\- ]*$/.test(el.value)) {
+            return;
+        }
+        el.value = format(el.value);
+        el.addEventListener('input', function () {
+            // Keep the caret after the same number of hex digits it was after
+            const before = el.value.slice(0, el.selectionStart || 0).replace(/[^0-9a-fA-F]/g, '').length;
+            const value = format(el.value);
+            if (value === el.value) {
+                return;
+            }
+            el.value = value;
+            let caret = 0;
+            for (let seen = 0; caret < value.length && seen < before; caret++) {
+                if (value[caret] !== ':') {
+                    seen++;
+                }
+            }
+            el.setSelectionRange(caret, caret);
+        });
+    }
+}
+
+function itflowCopyText(text, trigger) {
+    if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+        return navigator.clipboard.writeText(text);
+    }
+    return itflowCopyTextLegacy(text, trigger)
+        ? Promise.resolve()
+        : Promise.reject(new Error('Copy failed'));
+}
+
+function itflowCopyTextLegacy(text, trigger) {
+    // The textarea has to be rendered and focusable to hold a selection - a
+    // hidden or detached one is exactly what broke - and inside the open modal,
+    // or Bootstrap's focus trap takes focus back before the copy runs.
+    const host = (trigger && trigger.closest('.modal')) || document.body;
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', ''); // no on-screen keyboard on touch devices
+    area.style.position = 'fixed';
+    area.style.top = '0';
+    area.style.left = '-9999px';
+    host.appendChild(area);
+    area.focus({ preventScroll: true });
+    area.select();
+    area.setSelectionRange(0, text.length); // iOS ignores select() alone
+
+    let copied = false;
+    try {
+        copied = document.execCommand('copy');
+    } catch (err) {
+        copied = false;
+    }
+    area.remove();
+
+    // Removing the focused textarea leaves focus on <body> - hand it back.
+    if (trigger && trigger.isConnected) {
+        trigger.focus({ preventScroll: true });
+    }
+    return copied;
+}
+
+/**
+ * Where to flash a copy button's "Copied!". Bootstrap closes a dropdown on the
+ * same click, so a dropdown item like Copy Guest URL is hidden by the time the
+ * tooltip is positioned - and a tooltip on a hidden element is drawn in the
+ * top-left corner of the window. Use the dropdown's wrapper instead, which on
+ * invoice and quote is shrink-wrapped around the toggle. Not the toggle itself:
+ * it already holds the Dropdown instance, and Bootstrap refuses a second
+ * instance on one element.
+ */
+function itflowCopyFeedbackTarget(trigger) {
+    const menu = trigger.closest('.dropdown-menu');
+    return (menu && menu.parentElement) || trigger;
+}
 
 /**
  * Show a Bootstrap toast from JavaScript.
@@ -974,3 +1599,16 @@ function itflowWatchNetworkIp(networkId, ipId) {
 
 }
 
+
+// The client side nav's More - shows the pages this client has nothing on yet (agent/includes/client_side_nav.php)
+document.addEventListener('click', function (event) {
+    var more = event.target.closest('[data-nav-more]');
+    if (!more) {
+        return;
+    }
+    event.preventDefault();
+    document.querySelectorAll('[data-nav-quiet]').forEach(function (item) {
+        item.hidden = false;
+    });
+    more.closest('li').hidden = true;
+});
