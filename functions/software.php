@@ -562,6 +562,9 @@ function softwareFormSet($post, $client_id) {
         'software_notes' => $text('notes', 0),
         'software_favorite' => empty($post['favorite']) ? 0 : 1,
         'software_vendor_id' => assetClientOwnedId('vendor', $post['vendor'] ?? 0, $client_id),
+        'software_sync_source' => isset($post['sync_source']) && $post['sync_source'] !== '' ? $text('sync_source') : 'NULL',
+        'software_sync_external_id' => isset($post['sync_external_id']) && trim($post['sync_external_id']) !== '' ? $text('sync_external_id', 500) : 'NULL',
+        'software_billing_exempt' => empty($post['billing_exempt']) ? 0 : 1,
     ];
     $set = [];
     foreach ($fields as $column => $value) {

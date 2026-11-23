@@ -1190,6 +1190,232 @@ mysqli_query($mysqli, "
 
 /*
  * ###############################################################################################################
+ *  VENDOR SEAT SYNC — Huntress, Level.io, Sherweb
+ * ###############################################################################################################
+ */
+
+// HUNTRESS — sync MDR / SAT / ITDR seat counts into software records
+$huntress_settings = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_huntress_api_key, config_huntress_api_secret FROM settings WHERE company_id = 1"));
+$huntress_api_key    = trim($huntress_settings['config_huntress_api_key'] ?? '');
+$huntress_api_secret = trim($huntress_settings['config_huntress_api_secret'] ?? '');
+
+if ($huntress_api_key && $huntress_api_secret) {
+
+    $auth_header = 'Authorization: Basic ' . base64_encode("$huntress_api_key:$huntress_api_secret");
+
+    $sql_huntress_sw = mysqli_query($mysqli, "
+        SELECT software_id, software_name, software_sync_source, software_sync_external_id
+        FROM software
+        WHERE software_sync_source IN ('Huntress', 'Huntress MDR', 'Huntress SAT', 'Huntress ITDR')
+        AND software_sync_external_id IS NOT NULL
+        AND software_sync_external_id != ''
+        AND software_archived_at IS NULL
+    ");
+
+    $org_map = [];
+    while ($sw = mysqli_fetch_assoc($sql_huntress_sw)) {
+        $org_id = intval($sw['software_sync_external_id']);
+        $org_map[$org_id][] = $sw;
+    }
+
+    foreach ($org_map as $org_id => $sw_list) {
+        $url = "https://api.huntress.io/v1/organizations/$org_id";
+        $ctx = stream_context_create(['http' => [
+            'method'        => 'GET',
+            'header'        => $auth_header . "\r\nContent-Type: application/json\r\n",
+            'timeout'       => 15,
+            'ignore_errors' => true,
+        ]]);
+
+        $result = @file_get_contents($url, false, $ctx);
+        if ($result === false) { logApp("Huntress Sync", "error", "API request failed for org $org_id"); continue; }
+
+        $data = json_decode($result, true);
+        $org  = $data['organization'] ?? null;
+        if (!$org) { logApp("Huntress Sync", "error", "Unexpected API response for org $org_id: " . substr($result, 0, 200)); continue; }
+
+        $usages     = $org['actual_usages'] ?? [];
+        $mdr_count  = intval($usages['edr']['billable_agents_count'] ?? 0);
+        $sat_count  = intval($usages['sat']['learners_count'] ?? 0);
+        $itdr_count = 0;
+        foreach ($usages['itdr'] ?? [] as $tenant) {
+            $itdr_count += intval($tenant['billable_identities_count'] ?? 0);
+        }
+
+        foreach ($sw_list as $sw) {
+            $software_id   = intval($sw['software_id']);
+            $software_name = escapeSql($sw['software_name']);
+            $source        = $sw['software_sync_source'];
+            $seat_count    = $source === 'Huntress SAT' ? $sat_count : ($source === 'Huntress ITDR' ? $itdr_count : $mdr_count);
+
+            mysqli_query($mysqli, "UPDATE software SET software_seats = $seat_count, software_sync_last_at = NOW() WHERE software_id = $software_id");
+            syncRecurringInvoiceItemsBySoftwareId($software_id, $seat_count);
+            logApp("Huntress Sync", "info", "Updated '$software_name' (id: $software_id) to $seat_count seats [$source] from Huntress org $org_id");
+        }
+    }
+
+    syncRecurringExpensesBySyncSource('Huntress MDR');
+    syncRecurringExpensesBySyncSource('Huntress');
+    syncRecurringExpensesBySyncSource('Huntress SAT');
+    syncRecurringExpensesBySyncSource('Huntress ITDR');
+}
+
+// LEVEL.IO — sync device counts per client group into software seat fields
+$levelio_settings = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_levelio_api_key FROM settings WHERE company_id = 1"));
+$levelio_api_key  = trim($levelio_settings['config_levelio_api_key'] ?? '');
+
+if ($levelio_api_key) {
+
+    $sql_levelio_sw = mysqli_query($mysqli, "
+        SELECT software_id, software_name, software_sync_external_id
+        FROM software
+        WHERE software_sync_source = 'Level.io'
+        AND software_sync_external_id IS NOT NULL
+        AND software_sync_external_id != ''
+        AND software_archived_at IS NULL
+    ");
+
+    while ($sw = mysqli_fetch_assoc($sql_levelio_sw)) {
+        $software_id   = intval($sw['software_id']);
+        $software_name = escapeSql($sw['software_name']);
+        $group_id      = escapeSql($sw['software_sync_external_id']);
+
+        $url = "https://api.level.io/v2/groups/" . urlencode($group_id);
+        $ctx = stream_context_create(['http' => [
+            'method'        => 'GET',
+            'header'        => "Authorization: $levelio_api_key\r\nAccept: application/json\r\n",
+            'timeout'       => 15,
+            'ignore_errors' => true,
+        ]]);
+
+        $result = @file_get_contents($url, false, $ctx);
+        if ($result === false) { logApp("Level.io Sync", "error", "API request failed for software_id $software_id (group $group_id)"); continue; }
+
+        $data = json_decode($result, true);
+        if (!isset($data['descendent_device_count'])) { logApp("Level.io Sync", "error", "Unexpected API response for software_id $software_id: " . substr($result, 0, 200)); continue; }
+
+        $seat_count = intval($data['descendent_device_count']);
+        mysqli_query($mysqli, "UPDATE software SET software_seats = $seat_count, software_sync_last_at = NOW() WHERE software_id = $software_id");
+        syncRecurringInvoiceItemsBySoftwareId($software_id, $seat_count);
+        logApp("Level.io Sync", "info", "Updated '$software_name' (id: $software_id) to $seat_count devices from Level.io group $group_id");
+    }
+
+    syncRecurringExpensesBySyncSource('Level.io');
+}
+
+// SHERWEB — sync per-subscription seat counts and roll up receivable charges
+$sherweb_settings = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_sherweb_client_id, config_sherweb_client_secret, config_sherweb_subscription_key FROM settings WHERE company_id = 1"));
+$sherweb_client_id        = trim($sherweb_settings['config_sherweb_client_id'] ?? '');
+$sherweb_client_secret    = trim($sherweb_settings['config_sherweb_client_secret'] ?? '');
+$sherweb_subscription_key = trim($sherweb_settings['config_sherweb_subscription_key'] ?? '');
+
+if ($sherweb_client_id && $sherweb_client_secret && $sherweb_subscription_key) {
+
+    $sherweb_token_body = http_build_query([
+        'grant_type'    => 'client_credentials',
+        'client_id'     => $sherweb_client_id,
+        'client_secret' => $sherweb_client_secret,
+        'scope'         => 'service-provider',
+    ]);
+
+    $sherweb_token_ctx = stream_context_create(['http' => [
+        'method'        => 'POST',
+        'header'        => "Content-Type: application/x-www-form-urlencoded\r\nAccept: application/json\r\n",
+        'content'       => $sherweb_token_body,
+        'timeout'       => 15,
+        'ignore_errors' => true,
+    ]]);
+
+    $sherweb_token_result = @file_get_contents('https://api.sherweb.com/auth/oidc/connect/token', false, $sherweb_token_ctx);
+    $sherweb_token_data   = $sherweb_token_result ? json_decode($sherweb_token_result, true) : null;
+    $sherweb_access_token = $sherweb_token_data['access_token'] ?? '';
+
+    if (!$sherweb_access_token) {
+        logApp("Sherweb Sync", "error", "Failed to obtain OAuth access token");
+    } else {
+
+        $sherweb_headers = "Authorization: Bearer $sherweb_access_token\r\nOcp-Apim-Subscription-Key: $sherweb_subscription_key\r\nAccept: application/json\r\n";
+
+        $sql_sherweb_sw = mysqli_query($mysqli, "
+            SELECT software_id, software_name, software_sync_external_id
+            FROM software
+            WHERE software_sync_source = 'Sherweb'
+            AND software_sync_external_id IS NOT NULL
+            AND software_sync_external_id != ''
+            AND software_archived_at IS NULL
+        ");
+
+        $sherweb_customer_map = [];
+        while ($sw = mysqli_fetch_assoc($sql_sherweb_sw)) {
+            $parts = explode(':', $sw['software_sync_external_id'], 2);
+            if (count($parts) !== 2) {
+                logApp("Sherweb Sync", "error", "Invalid External ID format for software_id {$sw['software_id']} (expected customerId:subscriptionId)");
+                continue;
+            }
+            [$sherweb_customer_id, $sherweb_subscription_id] = $parts;
+            $sherweb_customer_map[$sherweb_customer_id][] = [
+                'software_id'     => intval($sw['software_id']),
+                'software_name'   => escapeSql($sw['software_name']),
+                'subscription_id' => $sherweb_subscription_id,
+            ];
+        }
+
+        $sherweb_total_charge = 0;
+        $sherweb_total_seats  = 0;
+
+        foreach ($sherweb_customer_map as $sherweb_customer_id => $sw_list) {
+            $customer_id_enc = urlencode($sherweb_customer_id);
+
+            $sub_ctx = stream_context_create(['http' => ['method' => 'GET', 'header' => $sherweb_headers, 'timeout' => 15, 'ignore_errors' => true]]);
+            $sub_result = @file_get_contents("https://api.sherweb.com/service-provider/v1/billing/subscriptions?customerId=$customer_id_enc", false, $sub_ctx);
+
+            if ($sub_result === false) {
+                logApp("Sherweb Sync", "error", "Subscriptions request failed for customer $sherweb_customer_id");
+            } else {
+                $subscriptions = json_decode($sub_result, true)['items'] ?? [];
+                foreach ($sw_list as $sw) {
+                    $matched = null;
+                    foreach ($subscriptions as $sub) {
+                        if (($sub['id'] ?? '') === $sw['subscription_id']) { $matched = $sub; break; }
+                    }
+                    if (!$matched) { logApp("Sherweb Sync", "error", "Subscription {$sw['subscription_id']} not found for customer $sherweb_customer_id (software_id {$sw['software_id']})"); continue; }
+
+                    $seat_count = intval($matched['quantity'] ?? 0);
+                    mysqli_query($mysqli, "UPDATE software SET software_seats = $seat_count, software_sync_last_at = NOW() WHERE software_id = {$sw['software_id']}");
+                    syncRecurringInvoiceItemsBySoftwareId($sw['software_id'], $seat_count);
+                    $sherweb_total_seats += $seat_count;
+                    logApp("Sherweb Sync", "info", "Updated '{$sw['software_name']}' (id: {$sw['software_id']}) to $seat_count seats from Sherweb subscription {$sw['subscription_id']}");
+                }
+            }
+
+            $charges_ctx = stream_context_create(['http' => ['method' => 'GET', 'header' => $sherweb_headers, 'timeout' => 15, 'ignore_errors' => true]]);
+            $charges_result = @file_get_contents("https://api.sherweb.com/service-provider/v1/billing/receivable-charges?customerId=$customer_id_enc", false, $charges_ctx);
+
+            if ($charges_result === false) {
+                logApp("Sherweb Sync", "error", "Receivable charges request failed for customer $sherweb_customer_id");
+                continue;
+            }
+
+            foreach (json_decode($charges_result, true)['charges'] ?? [] as $charge) {
+                $sherweb_total_charge += floatval($charge['costPriceProrated'] ?? $charge['costPrice'] ?? 0);
+            }
+        }
+
+        if (!empty($sherweb_customer_map)) {
+            $sherweb_total_charge_rounded = round($sherweb_total_charge, 2);
+            mysqli_query($mysqli, "UPDATE recurring_expenses SET
+                recurring_expense_amount = $sherweb_total_charge_rounded,
+                recurring_expense_quantity = $sherweb_total_seats
+                WHERE recurring_expense_sync_source = 'Sherweb'
+                AND recurring_expense_archived_at IS NULL
+            ");
+            logApp("Sherweb Sync", "info", "Consolidated Sherweb bill updated to $sherweb_total_charge_rounded across " . count($sherweb_customer_map) . " customer(s), $sherweb_total_seats total seats");
+        }
+    }
+}
+
+/*
+ * ###############################################################################################################
  *  FINISH UP
  * ###############################################################################################################
  */
