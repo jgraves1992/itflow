@@ -21,7 +21,7 @@ $credential_name = escapeHtml($credential['credential_name']);
 $credential_description = escapeHtml($credential['credential_description']);
 $credential_username = escapeHtml(credentialUsername($credential));
 $credential_password = escapeHtml((string) decryptCredentialEntry($credential['credential_password']));
-$credential_otp_secret = escapeHtml($credential['credential_otp_secret']);
+$credential_otp_secret = escapeHtml(credentialOtpSecret($credential['credential_otp_secret']));
 $credential_uri = escapeHtml($credential['credential_uri']);
 $credential_uri_2 = escapeHtml($credential['credential_uri_2']);
 $credential_note = escapeHtml($credential['credential_note']);
@@ -48,7 +48,9 @@ ob_start();
     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
     <input type="hidden" name="credential_id" value="<?= $credential_id ?>">
     <div class="modal-body">
-        <?php if (!$vault_open) { ?>
+        <?php if (!$vault_open && vaultLocked()) { ?>
+            <?= vaultLockedAlertHtml() ?>
+        <?php } elseif (!$vault_open) { ?>
             <div class="alert alert-warning small"><i class="fas fa-lock me-2"></i>Your vault session has expired, so this login cannot be read or saved. Sign out and back in first.</div>
         <?php } ?>
         <?php require 'credential_form.php'; ?>

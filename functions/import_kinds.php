@@ -96,6 +96,7 @@ function importKinds() {
                 'title' => $f('Title', ['Job Title'], ['example' => 'Office Manager']),
                 'department' => $f('Department', ['Department Name']),
                 'email' => $f('Email', ['Email Address', 'E-mail'], ['example' => 'jordan@example.com']),
+                'email_alt' => $f('Alternate Email', ['Alt Email', 'Alternate Email Address', 'Secondary Email', 'Other Email', 'Personal Email', 'Email 2'], ['example' => 'jordan@personal.example', 'about' => 'Email from it is theirs too']),
                 'phone' => $f('Phone', ['Office Phone', 'Work Phone', 'Phone Number'], ['example' => '412-555-0100']),
                 'extension' => $f('Ext', ['Extension', 'Office Extension']),
                 'mobile' => $f('Mobile', ['Mobile Phone', 'Cell', 'Cell Phone']),
@@ -629,6 +630,14 @@ function importContactRow(array $row, $client_id, $existing_id, $write) {
             $set[] = 'contact_email = ' . importSqlText($value);
         }
     }
+    // The alternate email - an address, and not their Email (functions/contact.php)
+    if (contactEmailAltReady() && ($value = $give('email_alt')) !== null) {
+        if ($value !== '' && contactEmailAltClean($value, (string) ($give('email') ?? '')) === '') {
+            $notes[] = importLeftNote('Alternate Email', $value, filter_var($value, FILTER_VALIDATE_EMAIL) ? 'is the same as their Email' : "isn't an email address", $up);
+        } else {
+            $set[] = 'contact_email_alt = ' . importSqlText($value, 200);
+        }
+    }
     foreach (['phone', 'mobile'] as $key) {
         if (($value = $give($key)) !== null) {
             $set[] = importPhoneSql($value, "contact_$key");
@@ -768,6 +777,10 @@ function importCredentialRow(array $row, $client_id, $existing_id, $write) {
             $otp = credentialOtpSeed($post['otp_secret']);
             if ($otp === false) {
                 return ['error' => "That TOTP isn't a 2FA secret - use the key the site shows under \"can't scan the code\", or the otpauth:// link."];
+            }
+            $otp = credentialOtpEncrypt($otp);
+            if ($otp === false) {
+                return ['error' => 'Your vault session has expired, so the login could not be encrypted - sign out and back in, then import.'];
             }
             $set[] = "credential_otp_secret = '" . escapeSql($otp) . "'";
         }

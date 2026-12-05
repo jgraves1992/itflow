@@ -827,7 +827,7 @@ function demoDataRemove($mysqli) {
             mysqli_query($mysqli, "DELETE FROM ticket_replies WHERE ticket_reply_ticket_id IN ($ticket_ids)");
             mysqli_query($mysqli, "DELETE FROM ticket_history WHERE ticket_history_ticket_id IN ($ticket_ids)");
             mysqli_query($mysqli, "DELETE FROM ticket_assets WHERE ticket_id IN ($ticket_ids)");
-            mysqli_query($mysqli, "DELETE FROM ticket_watchers WHERE watcher_ticket_id IN ($ticket_ids)");
+            mysqli_query($mysqli, "DELETE FROM ticket_ccs WHERE ticket_cc_ticket_id IN ($ticket_ids)");
             mysqli_query($mysqli, "DELETE FROM ticket_views WHERE view_ticket_id IN ($ticket_ids)");
             mysqli_query($mysqli, "DELETE FROM ticket_reads WHERE ticket_id IN ($ticket_ids)");
             mysqli_query($mysqli, "DELETE FROM ticket_attachments WHERE ticket_attachment_ticket_id IN ($ticket_ids)");
@@ -1549,7 +1549,7 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
                 'credential_note' => $credential[4],
                 'credential_favorite' => $credential[6],
                 // A 2FA seed on the logins that have one, so the codes count down like the real thing
-                'credential_otp_secret' => !empty($credential[7]) ? demoTotpSeed($profile['abbreviation'] . $credential[0]) : '',
+                'credential_otp_secret' => !empty($credential[7]) ? (string) credentialOtpEncrypt(demoTotpSeed($profile['abbreviation'] . $credential[0])) : '',
                 'credential_client_id' => $client_id,
                 'credential_created_at' => demoMonthDateTime($months, 8, 16, 10),
                 // Some changed lately, some due, one well over a year - never before the client was taken on
@@ -2602,11 +2602,11 @@ function demoSeedTicket($mysqli, $fields, $trail, $context, &$counts) {
 
     }
 
-    // A watcher, where somebody else wanted to be kept in the loop
-    if (!empty($trail['watcher'])) {
-        starterInsert($mysqli, 'ticket_watchers', [
-            'watcher_email' => $trail['watcher'],
-            'watcher_ticket_id' => $ticket_id,
+    // A CC, where somebody else wanted to be kept in the loop
+    if (!empty($trail['cc'])) {
+        starterInsert($mysqli, 'ticket_ccs', [
+            'ticket_cc_email' => $trail['cc'],
+            'ticket_cc_ticket_id' => $ticket_id,
         ]);
     }
 
@@ -2937,7 +2937,7 @@ function demoBuildTickets($mysqli, $profile, $index, $client_id, $contact_ids, $
             'sla_paused_at' => $on_hold ? demoDateTime(max(0, $stage['created'] - 1), 11, 30) : '',
             'replies' => $replies,
             'tasks' => !$stage['closed'] ? ($ticket['tasks'] ?? []) : [],
-            'watcher' => $slot === 3 && $contact_ids ? demoContactEmail($profile['people'][0][0], $profile['domain']) : '',
+            'cc' => $slot === 3 && $contact_ids ? demoContactEmail($profile['people'][0][0], $profile['domain']) : '',
         ], $context, $counts);
 
     }

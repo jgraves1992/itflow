@@ -66,7 +66,7 @@ $config_invoice_late_fee_percent = floatval($row['config_invoice_late_fee_percen
 $config_smtp_provider = escapeSql($row['config_smtp_provider']);
 $config_smtp_host = $row['config_smtp_host'];
 $config_smtp_username = $row['config_smtp_username'];
-$config_smtp_password = $row['config_smtp_password'];
+$config_smtp_password = mailSecretOpen($row['config_smtp_password']);
 $config_smtp_port = intval($row['config_smtp_port']);
 $config_smtp_encryption = $row['config_smtp_encryption'];
 $config_mail_from_email = escapeSql($row['config_mail_from_email']);
@@ -182,6 +182,12 @@ mailQueueClearSensitive();
 mailQueueImageCleanup();
 mysqli_query($mysqli, "DELETE FROM email_queue WHERE email_queued_at < CURDATE() - INTERVAL " . MAIL_QUEUE_KEEP_DAYS . " DAY");
 
+// Mail passwords and tokens still saved as typed - while config.php had no backup key - encrypted once it has one (functions/mail_secret.php)
+mailSecretsSealAll();
+
+// Unprocessed email (Tickets > Unprocessed Email) sorted or dismissed a month ago, and ones nobody sorted in three - their copies too (functions/mail_unprocessed.php)
+mailUnprocessedCleanup();
+
 // Clean-up the PDFs made to go with billing emails - sent or given up on by now
 billingEmailPdfCleanup(7);
 
@@ -193,7 +199,7 @@ mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_created_
 // delete the archive it was supposed to replace.
 backupRunRetention($mysqli);
 
-// Cleanup old logs - each kept for its own number of days, 0 for keep forever (Admin > Settings > Logs, functions/app_log.php)
+// Cleanup old logs - each kept for its own number of days, 0 for keep forever (Admin > Logs > Settings, functions/app_log.php)
 $log_retention = appLogRetention();
 
 // The audit log, and API key and AI use with it
@@ -239,7 +245,7 @@ while ($row = mysqli_fetch_assoc($sql)) {
 // Whitelabel - Disable if expired/invalid
 if ($config_whitelabel_enabled && !validateWhitelabelKey($config_whitelabel_key)) {
     mysqli_query($mysqli, "UPDATE settings SET config_whitelabel_enabled = 0, config_whitelabel_key = '' WHERE company_id = 1");
-    appNotify("Settings", "White-labelling was disabled due to expired/invalid key", "/admin/settings_modules.php");
+    appNotify("Settings", "White-labelling was disabled due to expired/invalid key", "/admin/settings_module.php");
 }
 
 
@@ -502,14 +508,37 @@ while ($row = mysqli_fetch_assoc($sql_resolved_tickets_to_close)) {
 
 /*
  * Payment reminders, on the schedule in the invoice settings (functions/billing_email.php,
- * billingReminderRules()): each open invoice whose day it is - before, on or after its due
- * date - gets one, to the client's primary and billing contacts, unless the client is left
- * out of reminders. One a recurring autopay will charge on its due date isn't reminded
- * before then. Agents hear about each one late, on its reminder days, and the late fee
- * still comes every 30 days late. At most one of each a day, however often this runs.
+ * billingReminderRules()), to the client's primary and billing contacts, unless the client is
+ * left out of reminders. Before and on its due date each invoice has its own; one a recurring
+ * autopay will charge on its due date isn't reminded before then. Once they are late, a
+ * client's invoices are reminded together: on the days of the oldest late one, one email lists
+ * everything they owe - or that invoice's own reminder, when it is the only one late. Agents
+ * hear about each one late, on its own reminder days, and the late fee still comes every 30
+ * days late. At most one of each a day, however often this runs.
  */
 $reminder_rules = billingReminderRules(true);
+$reminded_clients = [];
 if ($reminder_rules['enabled']) {
+
+    // One invoice's own reminder - emailed, texted, and written in its history
+    $remind_invoice = function (array $invoice, int $days, array $recipients) use ($reminder_rules) {
+        [$subject, $email] = billingInvoiceEmail($invoice, ['kind' => 'reminder']);
+        $attach = [];
+        if ($reminder_rules['attach_pdf'] && ($file = billingEmailPdf(billingPdf('invoice', $invoice)))) {
+            $attach[] = $file;
+        }
+        $sent = billingEmailQueue($recipients, $subject, $email, ['attach' => $attach, 'about' => 'invoice:' . intval($invoice['invoice_id'])]);
+        // Texted too, in the morning, to those of them who agreed to texts (functions/sms.php)
+        $texted = smsInvoiceNotify($invoice, 'reminder', $recipients);
+        billingLog('invoice', intval($invoice['invoice_id']), $invoice['invoice_status'], 'Reminder emailed to ' . implode(', ', $sent) . ' - ' . billingReminderWhen($days) . ($texted ? ' - and texted to ' . implode(', ', $texted) : ''));
+    };
+    // Reminded already today, or tried and couldn't be
+    $reminded_today = function (int $invoice_id) {
+        return cronInvoiceHistoryToday($invoice_id, 'Reminder emailed') || cronInvoiceHistoryToday($invoice_id, 'Reminder not sent') || cronInvoiceHistoryToday($invoice_id, 'Cron Emailed Overdue Invoice');
+    };
+
+    // Late invoices by client, oldest first - reminded together below
+    $late_invoices = [];
 
     $earliest = min(0, $reminder_rules['days'] ? min($reminder_rules['days']) : 0);
     $sql_reminders = mysqli_query($mysqli, "SELECT invoice_id, DATEDIFF(CURDATE(), invoice_due) AS days_late, client_reminders,
@@ -546,17 +575,21 @@ if ($reminder_rules['enabled']) {
             }
         }
 
+        if ($days > 0) {
+            $late_invoices[intval($invoice['client_id'])][] = ['invoice' => $invoice, 'days' => $days, 'reminders' => intval($row['client_reminders'])];
+        }
+
         if (!billingReminderOnDay($days, $reminder_rules)) {
             continue;
         }
 
         if ($days > 0) {
             appNotify("Invoice Overdue", escapeSql("Invoice $number for {$invoice['client_name']} with a balance of " . billingMoney($balance, $invoice['invoice_currency_code']) . " is overdue by $days days"), "/agent/invoice.php?invoice_id=$invoice_id", intval($invoice['client_id']));
+            continue;
         }
 
-        // Left out, charged by autopay on the day, already reminded today, or no mail
-        if (!intval($row['client_reminders']) || ($days <= 0 && intval($row['autopay'])) || empty($config_smtp_provider)
-            || cronInvoiceHistoryToday($invoice_id, 'Reminder emailed') || cronInvoiceHistoryToday($invoice_id, 'Reminder not sent') || cronInvoiceHistoryToday($invoice_id, 'Cron Emailed Overdue Invoice')) {
+        // Before or on its due date - left out, charged by autopay on the day, already reminded today, or no mail
+        if (!intval($row['client_reminders']) || intval($row['autopay']) || empty($config_smtp_provider) || $reminded_today($invoice_id)) {
             continue;
         }
 
@@ -565,15 +598,52 @@ if ($reminder_rules['enabled']) {
             billingLog('invoice', $invoice_id, $invoice['invoice_status'], 'Reminder not sent - no primary or billing contact with an email address');
             continue;
         }
-        [$subject, $email] = billingInvoiceEmail($invoice, ['kind' => 'reminder']);
+        $remind_invoice($invoice, $days, $recipients);
+    }
+
+    // Late: one reminder a client, on the days of its oldest late invoice, listing all they owe
+    foreach ($late_invoices as $client_id => $invoices) {
+        $oldest_days = max(array_column($invoices, 'days'));
+        if (!billingReminderOnDay($oldest_days, $reminder_rules) || !$invoices[0]['reminders'] || empty($config_smtp_provider)) {
+            continue;
+        }
+        foreach ($invoices as $late) {
+            if ($reminded_today(intval($late['invoice']['invoice_id']))) {
+                continue 2;
+            }
+        }
+        $recipients = billingEmailRecipients($client_id);
+        if (!$recipients) {
+            foreach ($invoices as $late) {
+                billingLog('invoice', intval($late['invoice']['invoice_id']), $late['invoice']['invoice_status'], 'Reminder not sent - no primary or billing contact with an email address');
+            }
+            continue;
+        }
+
+        // Just the one late - its own reminder, as before
+        $statement = count($invoices) > 1 ? billingStatement($client_id) : null;
+        $statement_late = $statement ? count(array_filter($statement['invoices'], function ($invoice) {
+            return $invoice['balance'] > 0 && $invoice['days'] > 0;
+        })) : 0;
+        if ($statement_late < 2) {
+            $remind_invoice($invoices[0]['invoice'], $invoices[0]['days'], $recipients);
+            continue;
+        }
+
+        [$subject, $email] = billingOverdueEmail($statement);
         $attach = [];
-        if ($reminder_rules['attach_pdf'] && ($file = billingEmailPdf(billingPdf('invoice', $invoice)))) {
+        if ($reminder_rules['attach_pdf'] && ($file = billingEmailPdf(billingStatementPdf($statement)))) {
             $attach[] = $file;
         }
-        $sent = billingEmailQueue($recipients, $subject, $email, ['attach' => $attach]);
-        // Texted too, in the morning, to those of them who agreed to texts (functions/sms.php)
-        $texted = smsInvoiceNotify($invoice, 'reminder', $recipients);
-        billingLog('invoice', $invoice_id, $invoice['invoice_status'], 'Reminder emailed to ' . implode(', ', $sent) . ' - ' . billingReminderWhen($days) . ($texted ? ' - and texted to ' . implode(', ', $texted) : ''));
+        $sent = billingEmailQueue($recipients, $subject, $email, ['attach' => $attach, 'about' => 'invoice:' . intval($invoices[0]['invoice']['invoice_id'])]);
+        $texted = smsClientOverdueNotify($statement, $recipients);
+        $others = count($invoices) - 1;
+        foreach ($invoices as $late) {
+            billingLog('invoice', intval($late['invoice']['invoice_id']), $late['invoice']['invoice_status'], 'Reminder emailed to ' . implode(', ', $sent) . ' - ' . billingReminderWhen($late['days'])
+                . ", in one reminder with the client's $others other late invoice" . ($others === 1 ? '' : 's') . ($texted ? ' - and texted to ' . implode(', ', $texted) : ''));
+        }
+        // It lists all they owe, so no monthly statement as well today
+        $reminded_clients[$client_id] = true;
     }
 
     // Statements each month, on the day in the invoice settings, to every client with a balance
@@ -584,8 +654,11 @@ if ($reminder_rules['enabled']) {
         while ($row = mysqli_fetch_assoc($sql_statements)) {
             $client_id = intval($row['client_id']);
             $already = mysqli_num_rows(mysqli_query($mysqli, "SELECT 1 FROM logs WHERE log_type = 'Client' AND log_action = 'Statement' AND log_client_id = $client_id AND log_created_at >= CURDATE() LIMIT 1"));
+            if ($already || isset($reminded_clients[$client_id])) {
+                continue;
+            }
             $statement = billingStatement($client_id);
-            if ($already || $statement['total'] <= 0) {
+            if ($statement['total'] <= 0) {
                 continue;
             }
             $sent = billingStatementSend($statement, null, ['attach' => $reminder_rules['attach_pdf']]);
@@ -671,6 +744,12 @@ while ($row = mysqli_fetch_assoc($sql_quotes_expiring)) {
 
 
 
+// Saved cards running out - read back from Stripe, and the client and the team told about the ones on autopay (functions/card_expiry.php)
+$card_expiry = cardExpiryNightly();
+if ($card_expiry['checked'] || $card_expiry['notified']) {
+    echo "Saved cards: {$card_expiry['checked']} checked with Stripe ({$card_expiry['updated']} updated), {$card_expiry['notified']} running out on autopay, {$card_expiry['emailed']} client(s) emailed\n";
+}
+
 // Start Recurring Payments
 $sql_recurring_payments = mysqli_query($mysqli, "
     SELECT client_id, client_name, contact_email, contact_name, invoice_amount, invoice_currency_code,
@@ -740,6 +819,7 @@ while ($row = mysqli_fetch_assoc($sql_recurring_payments)) {
 
         if (!$saved_payment) {
             logAudit("Invoice", "Payment", "Failed auto Payment for invoice $invoice_prefix$invoice_number: Saved payment method not found or provider inactive", $client_id, $invoice_id);
+            autopayFailedNotify($invoice_id, "$invoice_prefix$invoice_number", $client_id, $row['client_name'], "its saved card isn't there any more, or its payment provider is turned off");
             continue;
         }
 
@@ -817,6 +897,7 @@ while ($row = mysqli_fetch_assoc($sql_recurring_payments)) {
                     logApp("Stripe", "error", "Exception during PI for invoice ID $invoice_id: $error");
                     mysqli_query($mysqli, "INSERT INTO history SET history_status = 'Payment failed', history_description = 'Stripe autopay failed due to payment error', history_invoice_id = $invoice_id");
                     logAudit("Invoice", "Payment", "Failed auto Payment amount of invoice $invoice_prefix$invoice_number due to Stripe payment error: $error", $client_id, $invoice_id);
+                    autopayFailedNotify($invoice_id, "$invoice_prefix$invoice_number", $client_id, $row['client_name'], $e instanceof \Stripe\Exception\CardException ? 'Stripe declined it: ' . rtrim($e->getMessage(), '.') : "Stripe couldn't take it: " . rtrim($e->getMessage(), '.'));
                     continue;
                 }
 
@@ -859,6 +940,7 @@ while ($row = mysqli_fetch_assoc($sql_recurring_payments)) {
                 } else {
                     mysqli_query($mysqli, "INSERT INTO history SET history_status = 'Payment failed', history_description = 'Stripe autopay failed: Status {$payment_intent->status}', history_invoice_id = $invoice_id");
                     logAudit("Invoice", "Payment", "Failed auto Payment for invoice $invoice_prefix$invoice_number. Stripe PI status: {$payment_intent->status}", $client_id, $invoice_id);
+                    autopayFailedNotify($invoice_id, "$invoice_prefix$invoice_number", $client_id, $row['client_name'], $payment_intent->status === 'requires_action' ? 'the bank wants the client to approve it' : "Stripe left it {$payment_intent->status}");
                 }
             } // End if Stripe creds and IDs
         } // End if Stripe provider
