@@ -107,6 +107,8 @@ $hours_text = function ($hours) {
 
 ?>
 
+<?= agentNavGroupTabsHtml('invoices') ?>
+
 <!-- What is waiting to be billed -->
 <div class="row g-3 mb-3">
     <div class="col-sm-6 col-xl-3">
@@ -246,7 +248,7 @@ $hours_text = function ($hours) {
                         </table>
                     </div>
                     <div class="card-footer small text-body-secondary">
-                        At what it cost (less any refund) with its markup<?= $session_is_admin ? ' - <a href="/admin/settings_invoice.php#billable-expenses">the default markup</a>' : '' ?>. Change a price before billing; each goes on as a line of its own.
+                        At what it cost (less any refund) with its markup<?= $session_is_admin ? ' - <a href="/admin/settings_invoice.php#setting=config_expense_markup">the default markup</a>' : '' ?>. Change a price before billing; each goes on as a line of its own.
                     </div>
                 </div>
             <?php } ?>
@@ -339,9 +341,6 @@ $hours_text = function ($hours) {
                     <h3 class="card-title mt-2 me-auto"><i class="fas fa-fw fa-user-clock me-2"></i>Unbilled Time<?= $client_view ? '' : ' by client' ?></h3>
                     <?php if ($client_view) { ?>
                         <a class="btn btn-dark btn-sm me-1" href="unbilled_time.php" title="Every client's unbilled time"><i class="fas fa-users me-1"></i>All Clients</a>
-                    <?php } ?>
-                    <?php if ($with_time && reportCanOpen('tickets_unbilled')) { ?>
-                        <a class="btn btn-dark btn-sm" href="reports/tickets_unbilled.php<?= $client_view ? "?client_id=$client_id" : '' ?>" title="The Unbilled Work report"><i class="fas fa-chart-bar me-1"></i>Report</a>
                     <?php } ?>
                 </div>
                 <?php if ($client_view && !$show_time) { ?>
@@ -466,9 +465,9 @@ $hours_text = function ($hours) {
                                             <?php } elseif (count($c['rates'] ?? []) > 1) { ?>
                                                 <span class="small" title="An after-hours rate, or a change of contract - each ticket bills at its own">Varies</span>
                                             <?php } elseif ($c['rate'] > 0 || !$c['default_rate']) { ?>
-                                                <?= $money($c['rate']) ?><?= $c['default_rate'] ? '<div class="small text-body-tertiary" title="No contract in force sets a rate - the default in Admin > Settings > Defaults">default</div>' : (in_array($c['rate_source'] ?? '', ['contract', 'after_hours'], true) ? '<div class="small text-body-tertiary" title="' . escapeHtml(ucfirst($c['rate_note'])) . '">contract</div>' : '') ?>
+                                                <?= $money($c['rate']) ?><?= $c['default_rate'] ? '<div class="small text-body-tertiary" title="No contract in force sets a rate - the default in Admin > Settings > Billing">default</div>' : (in_array($c['rate_source'] ?? '', ['contract', 'after_hours'], true) ? '<div class="small text-body-tertiary" title="' . escapeHtml(ucfirst($c['rate_note'])) . '">contract</div>' : '') ?>
                                             <?php } else { ?>
-                                                <span class="small text-warning-emphasis" title="Give the client's contract an hourly rate, or set a default in Admin > Settings > Defaults">No rate</span>
+                                                <span class="small text-warning-emphasis" title="Give the client's contract an hourly rate, or set a default in Admin > Settings > Billing">No rate</span>
                                             <?php } ?>
                                         </td>
                                     <?php } ?>

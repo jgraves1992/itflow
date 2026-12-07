@@ -144,9 +144,6 @@ if (!$contract || ($client_url && intval($contract['contract_client_id']) !== in
                             <?php if ($signing) { ?>
                                 <a class="dropdown-item" href="contract_document.php?client_id=<?= $client_id ?>&contract_id=<?= $contract_id ?>"><i class="fas fa-fw fa-file-alt text-secondary me-2"></i>Document</a>
                                 <a class="dropdown-item" href="post.php?export_contract_pdf=<?= $contract_id ?>"><i class="fas fa-fw fa-file-pdf text-secondary me-2"></i>Download PDF</a>
-                                <?php if ($can_send && $status !== 'Draft') { ?>
-                                    <a class="dropdown-item ajax-modal" href="#" data-modal-url="modals/contract/contract_send.php?id=<?= $contract_id ?>"><i class="fas fa-fw fa-file-signature text-secondary me-2"></i>Send to Sign</a>
-                                <?php } ?>
                                 <div class="dropdown-divider"></div>
                             <?php } ?>
                             <?php if ($can_hours && !$show_hours) { ?>
@@ -198,9 +195,6 @@ if (!$contract || ($client_url && intval($contract['contract_client_id']) !== in
                     <?= $notice >= $today ? 'Notice is due by ' . escapeHtml(date('M j, Y', strtotime($notice))) . '.' : '' ?> Renew it to keep it going.
                 <?php } ?>
             </div>
-            <?php if ($can_edit) { ?>
-                <button type="button" class="btn btn-sm btn-<?= $state['key'] === 'ending' ? 'warning' : 'info' ?> ajax-modal" data-modal-url="modals/contract/contract_renew.php?id=<?= $contract_id ?>">Renew</button>
-            <?php } ?>
         </div>
     <?php } ?>
 
@@ -216,9 +210,10 @@ if (!$contract || ($client_url && intval($contract['contract_client_id']) !== in
                         <?php } ?>
                     </div>
                     <div class="card-body">
-                        <?php if (!$latest) { ?>
-                            <p class="small text-body-secondary mb-<?= $can_send ? '3' : '0' ?>">Not sent to the client to sign yet. They sign from a link in an email, or in the client portal; you countersign after.</p>
-                            <?php if ($can_send) { ?>
+                        <?php if (!$latest) {
+                            // A draft's is the Send to Sign at the top ?>
+                            <p class="small text-body-secondary mb-<?= $can_send && $status !== 'Draft' ? '3' : '0' ?>">Not sent to the client to sign yet. They sign from a link in an email, or in the client portal; you countersign after.</p>
+                            <?php if ($can_send && $status !== 'Draft') { ?>
                                 <button type="button" class="btn btn-outline-primary btn-sm ajax-modal" data-modal-url="modals/contract/contract_send.php?id=<?= $contract_id ?>"><i class="fas fa-file-signature me-2"></i>Send to Sign</button>
                             <?php } ?>
                         <?php } else { ?>
@@ -258,7 +253,8 @@ if (!$contract || ($client_url && intval($contract['contract_client_id']) !== in
                                         </div>
                                     </div>
                                 <?php } ?>
-                                <?php if ($can_send && !contractSignaturePending($latest) && $status !== 'Draft') { ?>
+                                <?php if ($can_send && $status !== 'Draft') {
+                                    // Once it's active the one way to send it - its window says what that does to a request still out ?>
                                     <button type="button" class="btn btn-outline-primary btn-sm ajax-modal" data-modal-url="modals/contract/contract_send.php?id=<?= $contract_id ?>"><i class="fas fa-file-signature me-2"></i>Send to Sign</button>
                                 <?php } ?>
                             </div>
@@ -380,12 +376,12 @@ if (!$contract || ($client_url && intval($contract['contract_client_id']) !== in
                                 if ($contract['contract_rate_standard'] !== null) {
                                     echo $money($contract['contract_rate_standard']) . '/hr';
                                 } elseif ($usual['rate'][0] !== null) {
-                                    echo '<span title="What it leaves empty - another contract in force for the client, else the default in Admin > Settings > Defaults">' . $money($usual['rate'][0]) . '/hr' . $usual_from($usual['rate'][1]) . '</span>';
+                                    echo '<span title="What it leaves empty - another contract in force for the client, else the default in Admin > Settings > Billing">' . $money($usual['rate'][0]) . '/hr' . $usual_from($usual['rate'][1]) . '</span>';
                                 } else {
                                     echo '<span class="text-body-secondary">No rate</span>';
                                 }
                             ?></div>
-                            <div class="small text-body-secondary" title="For tickets opened outside the business days and hours in Admin > SLAs" data-contract-after-hours><?php
+                            <div class="small text-body-secondary" title="For tickets opened outside the business days and hours in Admin > Settings > Tickets > SLAs" data-contract-after-hours><?php
                                 if ($contract['contract_rate_after_hours'] !== null) {
                                     echo $money($contract['contract_rate_after_hours']) . '/hr after hours';
                                 } elseif ($usual['after_hours'][0] !== null) {

@@ -4,7 +4,8 @@
  * The client portal's accounts, shared by the portal, the sign-in pages, the
  * agent side and cron: links to set a password (an invite, Forgot password),
  * two-step sign-in, the ticket emails a contact asked for, announcements on
- * the portal's home page, and View as contact for agents.
+ * the portal's home page, and View as contact for agents. And light or dark,
+ * for the portal and the public help center (js/portal_theme.js).
  */
 
 const PORTAL_RESET_LINK_MINUTES = 60;          // Forgot password
@@ -403,13 +404,14 @@ function portalMailPasswordReset($user_id) {
 /*
  * ---------- announcements ----------
  *
- * The client portal's (announcement_audience portal), and the banners along the top of agents'
- * pages (agents - functions/agent_banner.php), which share their table, tones and form.
+ * The client portal's (announcement_audience portal), the banners along the top of agents'
+ * pages (agents - functions/agent_banner.php), and those shown in both (both), which share their
+ * table, tones and form - all on Admin > Announcements.
  */
 
-/** The WHERE condition, and its AND, for the portal's announcements and not the banners - none before the 3.7.2 update. */
+/** The WHERE condition, and its AND, for what the portal shows - its own and those shown in both - none before the 3.7.2 update. */
 function portalAnnouncementsOnlySql() {
-    return agentBannersReady() ? "announcement_audience = 'portal' AND " : '';
+    return agentBannersReady() ? "announcement_audience IN ('portal', 'both') AND " : '';
 }
 
 /** The announcements a client's portal shows now - to everyone and to this client - newest first. */
@@ -579,4 +581,25 @@ function portalViewAsAccess($agent_user_id, $contact_id) {
         'agent_session_stamp' => userSessionStamp($agent['user_password'] ?? ''), // client/includes/check_login.php
         'billing' => $level('module_sales') >= 1 && $level('module_financial') >= 1,
     ];
+}
+
+/**
+ * Light or dark as picked in the client portal or the public help center - the
+ * itflow_portal_theme cookie js/portal_theme.js keeps - or null where nothing
+ * was picked, and the page follows the device's own setting.
+ */
+function portalThemePicked() {
+    $theme = $_COOKIE['itflow_portal_theme'] ?? '';
+    return in_array($theme, ['dark', 'light'], true) ? $theme : null;
+}
+
+/**
+ * What a [data-portal-theme-toggle] says: both, with the page's colour showing the
+ * one that switches to the other (css/itflow_custom.css) - as with nothing picked
+ * only the browser knows which it is. $icon_class spaces the icon from the words.
+ */
+function portalThemeToggleLabel($icon_class = '') {
+    $icon_class = $icon_class !== '' ? ' ' . $icon_class : '';
+    return '<span class="itflow-theme-light-only"><i class="fas fa-fw fa-moon' . $icon_class . '" aria-hidden="true"></i>Dark mode</span>'
+        . '<span class="itflow-theme-dark-only"><i class="fas fa-fw fa-sun' . $icon_class . '" aria-hidden="true"></i>Light mode</span>';
 }

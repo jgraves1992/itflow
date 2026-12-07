@@ -19,7 +19,7 @@
 const BILLING_PAY_MAX_INVOICES = 25;
 
 /**
- * Stripe as set up under Admin > Payment Providers, when it is turned on and
+ * Stripe as set up under Admin > Integrations > Payment Providers, when it is turned on and
  * has its keys - id, keys, threshold, the account payments go to and the card
  * fee. Null when clients can't pay by card.
  */
@@ -615,6 +615,36 @@ function invoiceAutopay(array $invoice) {
 }
 
 /*
+ * Whether autopay will pay $invoice - what the invoice email, its page and the
+ * portal promise the client. $autopay is invoiceAutopay($invoice). It will
+ * while nothing stands in the way: nothing is wrong with what pays it, no
+ * charge for it has failed, it is due today or later, and cron is on. Due
+ * today, only while that night's run is still to come or under way - the run
+ * (cron/nightly_tasks.php) charges what is due that day, after making the
+ * day's invoices, so one it makes due today is paid in the same run.
+ */
+function invoiceAutopayWillPay(array $invoice, $autopay) {
+    global $mysqli;
+    if (!$autopay || $autopay['problem'] !== '' || $autopay['failed'] !== null) {
+        return false;
+    }
+    $due = substr((string) ($invoice['invoice_due'] ?? ''), 0, 10);
+    $today = date('Y-m-d');
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $due) || $due < $today) {
+        return false;
+    }
+    $cron = mysqli_fetch_row(mysqli_query($mysqli, "SELECT config_enable_cron FROM settings WHERE company_id = 1"));
+    if (!intval($cron[0] ?? 0)) {
+        return false;
+    }
+    if ($due > $today) {
+        return true;
+    }
+    $job = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT cron_job_last_run_at, cron_job_last_status FROM cron_jobs WHERE cron_job_name = 'nightly_tasks' LIMIT 1"));
+    return !$job || substr((string) $job['cron_job_last_run_at'], 0, 10) < $today || $job['cron_job_last_status'] === 'Running';
+}
+
+/*
  * Where an invoice's autopay stands (invoiceAutopay()), for its page - or
  * null when there is none to speak of: none on it, or nothing owed.
  * ['tone' => success, secondary, warning or danger, 'short' => a few words
@@ -655,11 +685,11 @@ function invoiceAutopayStatus(array $invoice, array $state, $autopay) {
  * autopay button in its email and on its page that opens
  * guest/guest_autopay.php from the invoice's own link, so no sign-in is
  * needed: the client agrees, adds a card through Stripe's form, and autopay
- * is on for that recurring invoice. Settings > Invoices turns the offer off
+ * is on for that recurring invoice. Settings > Billing turns the offer off
  * for everyone, and a recurring invoice's page for one.
  */
 
-/** Whether invoices offer autopay - Settings > Invoices > Paid online (DB 4.3.7). */
+/** Whether invoices offer autopay - Settings > Billing > Paid online (DB 4.3.7). */
 function autopayOfferOn() {
     global $mysqli;
     static $on = null;
@@ -673,7 +703,7 @@ function autopayOfferOn() {
 /**
  * Why a recurring invoice's client isn't offered autopay - '' when they are,
  * or would be once an invoice from it is sent. Its autopay is already on,
- * cards are off, the offer is off here or in Settings > Invoices, it is
+ * cards are off, the offer is off here or in Settings > Billing, it is
  * paused or archived, or it bills more than a card can take. $recurring is
  * billingRow('recurring').
  */
@@ -685,7 +715,7 @@ function autopayOfferBlocked(array $recurring) {
         return "Card payments are off - Stripe isn't set up in Payment Providers";
     }
     if (!autopayOfferOn()) {
-        return 'Offering autopay is off in Settings > Invoices';
+        return 'Offering autopay is off in Settings > Billing';
     }
     if (intval($recurring['recurring_invoice_offer_autopay'] ?? 1) !== 1) {
         return 'Turned off for this recurring invoice';

@@ -20,7 +20,9 @@ foreach (ticketStatusesAll() as $status_id => $row) {
     }
 }
 
-$ordering_sql = intval($config_ticket_ordering) === 1
+// In the order tickets were dragged into, or by priority - the agent's choice in the Sort menu (userTicketPreferences())
+$board_by_hand = userTicketPreferences($session_user_id)['board_by_hand'];
+$ordering_sql = $board_by_hand
     ? "ticket_order ASC, ticket_id DESC"
     : "CASE ticket_priority WHEN 'Urgent' THEN 0 WHEN 'High' THEN 1 WHEN 'Medium' THEN 2 WHEN 'Low' THEN 3 ELSE 4 END, ticket_id DESC";
 
@@ -60,14 +62,14 @@ $tickets_tags = tagsForRecords('ticket', $board_ids);
 <?php } ?>
 
 <div class="kanban-board" id="kanban-board" data-csrf="<?= escapeHtml($_SESSION['csrf_token']) ?>"
-     data-can-edit="<?= $can_edit ? 1 : 0 ?>" data-moving-columns="<?= intval($config_ticket_moving_columns) ?>" data-ordering="<?= intval($config_ticket_ordering) ?>">
+     data-can-edit="<?= $can_edit ? 1 : 0 ?>" data-moving-columns="<?= $can_edit ? 1 : 0 ?>" data-ordering="<?= $board_by_hand ? 1 : 0 ?>">
 
     <?php foreach ($columns as $status_id => $column) {
         $color = ticketStatusColor($column['ticket_status_color']);
         $column_about = ticketStatusAbout($column);
         ?>
         <section class="kanban-column" data-status-id="<?= $status_id ?>" style="--itflow-status-color: <?= $color ?>">
-            <header class="kanban-column-header" <?= intval($config_ticket_moving_columns) === 1 && $can_edit ? 'title="Drag to move this column"' : '' ?>>
+            <header class="kanban-column-header" <?= $can_edit ? 'title="Drag to move this column"' : '' ?>>
                 <span class="kanban-column-dot" aria-hidden="true"></span>
                 <span class="kanban-column-name text-truncate"<?= $column_about !== '' ? ' title="' . escapeHtml($column_about) . '"' : '' ?>><?= escapeHtml($column['ticket_status_name']) ?></span>
                 <?php if (intval($column['ticket_status_pauses_sla']) && $status_id !== TICKET_STATUS_RESOLVED) { ?>
@@ -103,9 +105,6 @@ $tickets_tags = tagsForRecords('ticket', $board_ids);
                                     <a class="dropdown-item ajax-modal" href="#" data-modal-size="lg" data-modal-url="modals/ticket/ticket.php?id=<?= $ticket_id ?>">
                                         <i class="fas fa-fw fa-eye text-secondary me-2"></i>Quick Look
                                     </a>
-                                    <a class="dropdown-item" href="<?= $url ?>" target="_blank" rel="noopener">
-                                        <i class="fas fa-fw fa-external-link-alt text-secondary me-2"></i>Open in a New Tab
-                                    </a>
                                     <?php if ($can_edit) { ?>
                                         <a class="dropdown-item ajax-modal" href="#" data-modal-size="lg" data-modal-url="modals/ticket/ticket_edit.php?id=<?= $ticket_id ?>">
                                             <i class="fas fa-fw fa-edit text-secondary me-2"></i>Edit
@@ -125,7 +124,7 @@ $tickets_tags = tagsForRecords('ticket', $board_ids);
 
                         <div class="small text-body-secondary text-truncate">
                             <?php if (!$client_url) { ?>
-                                <?= $row_client_id ? escapeHtml($row['client_name']) : '<i class="fas fa-building me-1"></i>Internal' ?>
+                                <?= $row_client_id ? escapeHtml($row['client_name']) : ticketNoClientHtml($row, '') ?>
                                 <?php if (intval($row['contact_id'])) { ?><span class="mx-1">&middot;</span><?php } ?>
                             <?php } ?>
                             <?php if (intval($row['contact_id'])) { ?>

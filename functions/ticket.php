@@ -153,25 +153,41 @@ function ticketLink($row, $options = []) {
 
 /**
  * A record a ticket of this client may link to - its id when it is the
- * client's own, else 0. $kind is contact, asset, location, vendor or
- * project. A project may also be one with no client (internal work); a
- * ticket with no client may only link to our own vendors and projects.
+ * client's own, else 0. $kind is contact, asset, location or vendor; a
+ * ticket with no client may only link to our own vendors. Its project is
+ * ticketProjectId()'s.
  */
 function ticketClientOwnedId($kind, $id, $client_id) {
-    global $mysqli;
     $id = intval($id);
     $client_id = intval($client_id);
     if (!$id) {
         return 0;
     }
-    if ($kind === 'project') {
-        $row = mysqli_fetch_row(mysqli_query($mysqli, "SELECT project_id FROM projects WHERE project_id = $id AND project_client_id IN (0, $client_id) LIMIT 1"));
-        return $row ? $id : 0;
-    }
     if (!$client_id && $kind !== 'vendor') {
         return 0;
     }
     return assetClientOwnedId($kind, $id, $client_id);
+}
+
+/**
+ * The project a ticket of this client may go on - its id when it exists and
+ * is the client's own or internal (no client), else 0. A client's project
+ * holds that client's tickets; an internal one holds any client's - work
+ * across several clients, a rollout to all of them, say. $keep_id, the
+ * project the ticket is on now, stays whatever it is, so saving a form
+ * doesn't take a ticket off a project it was put on before.
+ */
+function ticketProjectId($id, $client_id, $keep_id = 0) {
+    global $mysqli;
+    $id = intval($id);
+    if (!$id) {
+        return 0;
+    }
+    $row = mysqli_fetch_row(mysqli_query($mysqli, "SELECT project_client_id FROM projects WHERE project_id = $id LIMIT 1"));
+    if (!$row) {
+        return 0;
+    }
+    return $id === intval($keep_id) || in_array(intval($row[0]), [0, intval($client_id)], true) ? $id : 0;
 }
 
 /** The client's own assets out of a list of ids, without the primary one - for "other assets". */
@@ -1433,7 +1449,7 @@ function ticketMailNewTicketAddress($ticket_id, $how) {
     }
     $client = !empty($row['client_name']) ? $row['client_name'] : 'Guest';
     $subject = ($config_app_name ?: 'ITFlow') . ($how === 'scheduled' ? ' - New Recurring Ticket - ' : ' - New Ticket - ') . "$client: " . $row['ticket_subject'];
-    return ticketMailAgents([['email' => $address, 'greet' => '', 'footnote' => 'You get this at the new-ticket address in Admin > Ticket.']],
+    return ticketMailAgents([['email' => $address, 'greet' => '', 'footnote' => 'You get this at the new-ticket address in Admin > Settings > Tickets.']],
         $subject, ticketAgentEmailContent($row, 'new', ['how' => $how]));
 }
 
@@ -1463,32 +1479,11 @@ function ticketMailUnassignedReplied(array $row, $how, $reply, $by) {
     if (filter_var($address, FILTER_VALIDATE_EMAIL) && !emailReadMailbox($address)) {
         $email = ticketAgentEmailContent($row, 'replied', ['how' => $how, 'message' => (string) $reply, 'by' => (string) $by]);
         $email['intro'][] = 'Nobody is assigned it.';
-        return ticketMailAgents([['email' => $address, 'greet' => '', 'footnote' => "You get this at the new-ticket address in Admin > Ticket, as nobody is assigned $reference."]],
+        return ticketMailAgents([['email' => $address, 'greet' => '', 'footnote' => "You get this at the new-ticket address in Admin > Settings > Tickets, as nobody is assigned $reference."]],
             ($config_app_name ?: 'ITFlow') . " - Ticket updated - [$reference] " . $row['ticket_subject'], $email);
     }
     $by = trim((string) $by) !== '' ? trim((string) $by) : 'The client';
     return ticketNotifyOwner($row, escapeSql("$by replied to $reference - " . $row['ticket_subject'] . " - which nobody is assigned"));
-}
-
-/**
- * Is this email or notice to your team switched on (Admin > Settings >
- * Notifications, Emails to your team - database 3.9.1)? $key assigned_app
- * (the bell notice to the agent a ticket or recurring ticket is assigned to),
- * assigned_email (the email to them) or helper_replies (the copy of a
- * client's reply to the agents helping on a ticket). On before the update.
- */
-function ticketTeamNotifyOn($key) {
-    global $mysqli;
-    static $settings = null;
-    if ($settings === null) {
-        $settings = [];
-        $version = defined('CURRENT_DATABASE_VERSION') ? CURRENT_DATABASE_VERSION
-            : (string) (mysqli_fetch_row(mysqli_query($mysqli, "SELECT config_current_database_version FROM settings WHERE company_id = 1"))[0] ?? '0');
-        if (version_compare($version, '3.9.1', '>=')) {
-            $settings = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_notify_assigned_app, config_notify_assigned_email, config_notify_helper_replies FROM settings WHERE company_id = 1")) ?: [];
-        }
-    }
-    return intval($settings["config_notify_$key"] ?? 1) === 1;
 }
 
 /*
@@ -1497,8 +1492,8 @@ function ticketTeamNotifyOn($key) {
  */
 function ticketMailAssigned($user_id, array $ticket_ids, $by) {
     global $session_user_id, $config_app_name, $config_base_url;
-    // Switched off in Admin > Settings > Notifications - the email preview still shows it
-    if (!ticketTeamNotifyOn('assigned_email') && !emailCapturing()) {
+    // Switched off in their Account > Preferences - the email preview still shows it
+    if (!userTicketPreferences($user_id)['assigned_email'] && !emailCapturing()) {
         return 0;
     }
     $agent = intval($user_id) !== intval($session_user_id ?? 0) ? ticketMailAgent($user_id) : null;
@@ -1507,7 +1502,8 @@ function ticketMailAssigned($user_id, array $ticket_ids, $by) {
         return 0;
     }
     $app = $config_app_name ?: 'ITFlow';
-    $agent['footnote'] = 'You get this because ' . (count($rows) === 1 ? 'the ticket was' : 'they were') . ' assigned to you in ITFlow.';
+    $agent['footnote'] = 'You get this because ' . (count($rows) === 1 ? 'the ticket was' : 'they were') . ' assigned to you in ITFlow.'
+        . (userTicketPreferencesReady() ? ' Turn these emails off in Account > Preferences.' : '');
     if (count($rows) === 1) {
         $row = $rows[0];
         return ticketMailAgents([$agent], "$app - Ticket " . ticketReference($row) . " assigned to you - " . $row['ticket_subject'], ticketAgentEmailContent($row, 'assigned', ['by' => $by]));
@@ -1627,7 +1623,7 @@ function ticketMailClosedReply($ticket_id, $from_email, $answering = '') {
 
 /*
  * An SLA alert on a ticket - in the app, and by email to the SLA alert address
- * (Admin > SLAs, $address) and the agent it is assigned to. $track response or
+ * (Admin > Settings > Tickets > SLAs, $address) and the agent it is assigned to. $track response or
  * resolution; $breached true once it was missed; $due when it is or was due.
  */
 function ticketSlaAlert($ticket_id, $track, $breached, $due, $address) {
@@ -1644,7 +1640,7 @@ function ticketSlaAlert($ticket_id, $track, $breached, $due, $address) {
 
     $recipients = [];
     if (filter_var($address, FILTER_VALIDATE_EMAIL)) {
-        $recipients[] = ['email' => $address, 'greet' => '', 'footnote' => 'You get this at the SLA alert address in Admin > SLAs.'];
+        $recipients[] = ['email' => $address, 'greet' => '', 'footnote' => 'You get this at the SLA alert address in Admin > Settings > Tickets > SLAs.'];
     }
     // The assigned agent - once, if they are also the alert address
     if ($agent = ticketMailAgent($row['ticket_assigned_to'])) {
@@ -1906,10 +1902,6 @@ function ticketResolve($row, $how = '') {
  * it as any reply does.
  */
 
-/** The built-in wording - Admin > Settings > Tickets can change it (config_ticket_no_response_message). */
-const TICKET_NO_RESPONSE_MESSAGE = "We have tried to reach you a few times about this ticket but have not heard back, so we are marking it resolved for now.\n\n"
-    . "If you still need help, just reply to this email and we will pick it up again.\n\nThank you,\n[Agent]";
-
 /** Whether the 3.7.4 update has run - tickets.ticket_no_response_at and config_ticket_no_response_message. */
 function ticketNoResponseReady() {
     global $mysqli;
@@ -1926,14 +1918,9 @@ function ticketNoResponseReady() {
     return $ready;
 }
 
-/** The message as Admin > Settings > Tickets has it - plain text with placeholders - or the built-in one. */
+/** Resolve - no response's message - Admin > Settings > Mail > Previews (functions/email_template.php). */
 function ticketNoResponseMessage() {
-    global $mysqli;
-    if (!ticketNoResponseReady()) {
-        return TICKET_NO_RESPONSE_MESSAGE;
-    }
-    $text = (string) (mysqli_fetch_row(mysqli_query($mysqli, "SELECT config_ticket_no_response_message FROM settings WHERE company_id = 1"))[0] ?? '');
-    return trim($text) !== '' ? $text : TICKET_NO_RESPONSE_MESSAGE;
+    return emailTemplateMessage('ticket_no_response', 'config_ticket_no_response_message', ticketNoResponseReady());
 }
 
 /** The message filled in for a ticket, as plain text for the agent to change - [Agent] is $agent_name, the one sending it. */
@@ -2479,7 +2466,8 @@ function recurringTicketRaise($recurring_ticket_id, $by = 'Cron') {
     $details = mysqli_real_escape_string($mysqli, (string) $row['recurring_ticket_details']);
     $priority = escapeSql(ticketPriority($row['recurring_ticket_priority']));
     $frequency = strtolower((string) $row['recurring_ticket_frequency']);
-    $billable = intval($row['recurring_ticket_billable']);
+    // An internal one's are internal - our own work, never billable (functions/ticket_internal.php)
+    $billable = $client_id ? intval($row['recurring_ticket_billable']) : 0;
     $created_by = intval($row['recurring_ticket_created_by']);
     $assigned_to = ticketAgentId($row['recurring_ticket_assigned_to']);
     // What it links to has to still be the client's
@@ -2496,7 +2484,7 @@ function recurringTicketRaise($recurring_ticket_id, $by = 'Cron') {
 
     mysqli_query($mysqli, "INSERT INTO tickets SET ticket_prefix = '$prefix', ticket_number = $ticket_number, ticket_source = 'Recurring', ticket_subject = '$subject',
         ticket_details = '$details', ticket_priority = '$priority', ticket_status = $ticket_status, ticket_billable = $billable, ticket_url_key = '$url_key',
-        ticket_created_by = $created_by, ticket_assigned_to = $assigned_to, ticket_contact_id = $contact_id, ticket_client_id = $client_id,
+        ticket_created_by = $created_by, ticket_assigned_to = $assigned_to, ticket_contact_id = $contact_id, ticket_client_id = $client_id" . ticketInternalSql($client_id) . ",
         ticket_asset_id = $asset_id, ticket_category = $category_id, ticket_recurring_ticket_id = $recurring_ticket_id");
     $ticket_id = mysqli_insert_id($mysqli);
     if (!$ticket_id) {

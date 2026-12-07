@@ -48,8 +48,8 @@ enforceUserPermission('module_support');
 $can_edit = lookupUserPermission('module_support') >= 2;
 // The license templates this client should have a license from, and hasn't
 $missing_templates = $client_url && !$archived ? softwareTemplatesMissingFor($client_id) : [];
-// Deleting for good also needs Admin > Settings to allow destructive deletes
-$can_delete = lookupUserPermission('module_support') >= 3 && !empty($config_destructive_deletes_enable);
+// Deleting for good - an archived license, for Full on Support
+$can_delete = lookupUserPermission('module_support') >= 3;
 
 $client = '';
 if (!$client_url) {
@@ -74,7 +74,7 @@ $tag_query = tagFilterSql('license', $tag_filter_ids, 'software.software_id');
 $license_type_filter = (string) ($_GET['license_type'] ?? '');
 $license_type_query = $license_type_filter !== '' ? "AND software_license_type = '" . escapeSql($license_type_filter) . "'" : '';
 
-// Software type filter - the software types (Admin > Categories), held by name
+// Software type filter - the software types (Admin > Lists > Categories), held by name
 $software_type_filter = trim(strip_tags((string) ($_GET['software_type'] ?? '')));
 $software_type_query = $software_type_filter !== '' ? "AND software_type = '" . escapeSql($software_type_filter) . "'" : '';
 
@@ -189,30 +189,30 @@ while ($license_type_row = mysqli_fetch_row($sql_license_types)) {
     <div class="card-header bg-dark py-2">
         <h3 class="card-title mt-2"><i class="fas fa-fw fa-cube me-2"></i>Licenses</h3>
         <div class="card-tools">
-            <?php if ($can_edit) { ?>
+            <?php if ($can_edit) {
+                // More ways to add - importing into a client's, and exporting what's listed
+                $more_menu = $client_url || $num_rows[0] > 0; ?>
             <div class="btn-group">
                 <button type="button" class="btn btn-primary ajax-modal" data-modal-size="lg" data-modal-url="modals/software/software_add.php?<?= $client_url ?>">
                     <i class="fas fa-plus me-2"></i>New License
                 </button>
+                <?php if ($more_menu) { ?>
                 <button type="button" class="btn btn-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-label="More actions"></button>
                 <div class="dropdown-menu dropdown-menu-end">
-                    <a class="dropdown-item ajax-modal" href="#" data-modal-size="lg"
-                        data-modal-url="modals/software/software_add_from_template.php?<?= $client_url ?>">
-                        <i class="fas fa-fw fa-puzzle-piece me-2"></i>New from Template
-                    </a>
                     <?php if ($client_url) { ?>
                         <a class="dropdown-item ajax-modal" href="#" data-modal-size="lg" data-modal-url="modals/import/import.php?<?= $client_url ?>kind=licenses">
                             <i class="fas fa-fw fa-upload me-2"></i>Import
                         </a>
                     <?php } ?>
                     <?php if ($num_rows[0] > 0) { ?>
-                        <div class="dropdown-divider"></div>
+                        <?php if ($client_url) { ?><div class="dropdown-divider"></div><?php } ?>
                         <a class="dropdown-item ajax-modal" href="#"
                             data-modal-url="<?= buildExportModalUrl('modals/software/software_export.php', ['client_id', 'client', 'status', 'software_type', 'license_type', 'tags', 'expire_days', 'archived', 'q']) ?>">
                             <i class="fas fa-fw fa-download me-2"></i>Export
                         </a>
                     <?php } ?>
                 </div>
+                <?php } ?>
             </div>
             <?php } ?>
         </div>
@@ -534,7 +534,7 @@ while ($license_type_row = mysqli_fetch_row($sql_license_types)) {
                                             <i class="fas fa-fw fa-edit text-secondary me-2"></i>Edit
                                         </a>
                                         <?= tagMenuItem('license', $software_id) ?>
-                                        <a class="dropdown-item ajax-modal" href="#" data-modal-url="modals/software/software_seats.php?id=<?= $software_id ?>">
+                                        <a class="dropdown-item ajax-modal" href="#" data-modal-size="lg" data-modal-url="modals/software/software_edit.php?id=<?= $software_id ?>&amp;tab=seats">
                                             <i class="fas fa-fw fa-users text-secondary me-2"></i>Seats
                                         </a>
                                         <a class="dropdown-item ajax-modal" href="#" data-modal-size="lg" data-modal-url="modals/software/software_renew.php?id=<?= $software_id ?>">

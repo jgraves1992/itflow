@@ -1,7 +1,7 @@
 <?php
 
 /*
- * Calls - every call the phone systems sent (functions/phone.php, Admin > Phone Systems), or one
+ * Calls - every call the phone systems sent (functions/phone.php, Admin > Integrations > Phone Systems), or one
  * client's, or one contact's (contact_id). Each row is who it was with - the contact, else the
  * caller ID name or number - the extension and agent on this side, when, how long they talked and
  * how it ended, and the ticket it went on. Add to Ticket puts it on one of the client's open
@@ -112,6 +112,8 @@ $sql = mysqli_query($mysqli, "SELECT SQL_CALC_FOUND_ROWS phone_calls.*, phone_sy
 $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
 
 ?>
+
+<?= agentNavGroupTabsHtml('phone') ?>
 
 <div class="card">
     <div class="card-header py-2">

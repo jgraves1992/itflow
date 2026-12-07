@@ -46,7 +46,7 @@ if (!$network || ($client_url && intval($network['network_client_id']) !== intva
     $can_edit = networkCan(2) && !$is_archived;
     $network_tags_display = tagPills('network', $network_id, tagsForRecord('network', $network_id), "networks.php?client_id=$client_id&", $can_edit);
     $can_restore = networkCan(2);
-    $can_delete = networkCan(3) && !empty($config_destructive_deletes_enable);
+    $can_delete = networkCan(3);
     $csrf = $_SESSION['csrf_token'];
 
     // Override Tab Title // No Sanitizing needed as this var will only be used in the tab title
@@ -109,7 +109,7 @@ if (!$network || ($client_url && intval($network['network_client_id']) !== intva
             <div class="flex-grow-1 min-w-0">
                 <h1 class="h4 fw-semibold mb-1 d-flex flex-wrap align-items-center gap-2">
                     <span><?= $network_name ?></span>
-                    <?php if ($is_favorite) { ?><i class="fas fa-star text-warning fs-6" title="Starred"></i><?php } ?>
+                    <?php if ($is_favorite) { ?><i class="fas fa-star text-warning fs-6" title="Favorite"></i><?php } ?>
                     <?php if ($is_archived) { ?><span class="badge rounded-pill text-bg-secondary fw-normal fs-6">Archived</span><?php } ?>
                     <span class="fs-6 fw-normal"><?= $can_edit ? quickPick('network_type', $network_id, $type, networkTypeLabel($type)) : networkTypeLabel($type) ?></span>
                     <?php if ($network['network_vlan']) { ?><span class="itflow-net-vlan fs-6">VLAN <?= intval($network['network_vlan']) ?></span><?php } ?>
@@ -172,7 +172,7 @@ if (!$network || ($client_url && intval($network['network_client_id']) !== intva
                         <?php } ?>
                         <?php if ($can_edit) { ?>
                             <a class="dropdown-item" href="post.php?<?= $is_favorite ? 'unfavorite_network' : 'favorite_network' ?>=<?= $network_id ?>&csrf_token=<?= $csrf ?>">
-                                <i class="<?= $is_favorite ? 'far' : 'fas' ?> fa-fw fa-star text-secondary me-2"></i><?= $is_favorite ? 'Unstar' : 'Star' ?>
+                                <i class="<?= $is_favorite ? 'far' : 'fas' ?> fa-fw fa-star text-secondary me-2"></i><?= $is_favorite ? 'Unfavorite' : 'Favorite' ?>
                             </a>
                         <?php } ?>
                         <?php if ($can_restore) { ?>

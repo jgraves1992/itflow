@@ -71,10 +71,10 @@ $get_copy = $_GET;
 unset($get_copy['sort'], $get_copy['order']);
 $url_query_strings_sort = http_build_query($get_copy);
 
-// List or board - the admin's default when the link doesn't say
+// List or board - when the link doesn't say, as this browser last had it (kept by the script at the foot), else the list
 $view = $_GET['view'] ?? '';
 if (!in_array($view, ['list', 'kanban'], true)) {
-    $view = intval($config_ticket_default_view) === 2 ? 'kanban' : 'list';
+    $view = ($_COOKIE['itflow_tickets_view'] ?? '') === 'kanban' ? 'kanban' : 'list';
 }
 
 $filter_url = function ($changes) {
@@ -93,7 +93,11 @@ $hidden_filter_count = 0; // how many of those are set - on the More filters but
 
 // Client (all clients)
 $client_filter = 0;
-if (!$client_url && !empty($_GET['client'])) {
+// Internal - our own work - or No client, from someone who isn't a client yet (functions/ticket_internal.php)
+$client_filter_special = !$client_url && internalTicketsReady() && in_array($_GET['client'] ?? '', ['internal', 'none'], true) ? $_GET['client'] : '';
+if ($client_filter_special !== '') {
+    $filter_sql[] = "AND ticket_client_id = 0 AND tickets.ticket_internal = " . ($client_filter_special === 'internal' ? 1 : 0);
+} elseif (!$client_url && !empty($_GET['client'])) {
     $client_filter = intval($_GET['client']);
     $filter_sql[] = "AND ticket_client_id = $client_filter";
 }
@@ -244,7 +248,7 @@ $ticket_select_columns =
     "tickets.ticket_id, ticket_prefix, ticket_number, ticket_subject, ticket_priority, ticket_source,
     ticket_status, ticket_billable, ticket_schedule, ticket_onsite, ticket_order, ticket_due_at,
     ticket_created_at, ticket_updated_at, ticket_resolved_at, ticket_closed_at,
-    ticket_client_id, ticket_contact_id, ticket_assigned_to, ticket_project_id, ticket_asset_id,
+    ticket_client_id, " . ticketInternalColumnSql() . ", ticket_contact_id, ticket_assigned_to, ticket_project_id, ticket_asset_id,
     ticket_invoice_id, ticket_quote_id, ticket_sla_id, ticket_vendor_ticket_number,
     ticket_first_response_at, ticket_response_due_at, ticket_resolution_due_at,
     ticket_response_sla_met, ticket_resolution_sla_met,
@@ -296,6 +300,8 @@ $unprocessed_waiting = $client_url ? 0 : mailUnprocessedWaiting();
 
 ?>
 
+<?= agentNavGroupTabsHtml('tickets') ?>
+
 <?php if ($unprocessed_waiting && $can_edit) { ?>
     <div class="alert alert-warning d-flex align-items-center gap-2 py-2 small" data-unprocessed-banner>
         <i class="fas fa-fw fa-envelope-open-text"></i>
@@ -316,9 +322,6 @@ $unprocessed_waiting = $client_url ? 0 : mailUnprocessedWaiting();
                 <?php } ?>
                 <button type="button" class="btn btn-primary dropdown-toggle <?= $can_edit ? 'dropdown-toggle-split' : '' ?>" data-bs-toggle="dropdown" aria-label="More actions"><?= $can_edit ? '' : '<i class="fas fa-ellipsis-v"></i>' ?></button>
                 <div class="dropdown-menu dropdown-menu-end">
-                    <a class="dropdown-item" href="recurring_tickets.php<?= $client_url ? '?' . rtrim($client_url, '&') : '' ?>">
-                        <i class="fas fa-fw fa-redo-alt me-2"></i>Recurring Tickets
-                    </a>
                     <?php if (!$client_url && mailUnprocessedReady()) { ?>
                         <a class="dropdown-item d-flex align-items-center" href="email_unprocessed.php" data-unprocessed-link>
                             <i class="fas fa-fw fa-envelope-open-text me-2"></i>Unprocessed Email
@@ -374,6 +377,10 @@ $unprocessed_waiting = $client_url ? 0 : mailUnprocessedWaiting();
                     <div class="col-lg-3 col-md-6">
                         <select class="form-select select2" name="client" onchange="this.form.submit()">
                             <option value="">- Any client -</option>
+                            <?php if (internalTicketsReady()) { ?>
+                                <option value="internal" <?= $client_filter_special === 'internal' ? 'selected' : '' ?> data-icon="fas fa-building" data-description="Our own work">Internal</option>
+                                <option value="none" <?= $client_filter_special === 'none' ? 'selected' : '' ?> data-icon="fas fa-question-circle" data-description="From someone who isn't a client yet">No client</option>
+                            <?php } ?>
                             <?php
                             $sql_clients_filter = mysqli_query($mysqli, "SELECT client_id, client_name, client_abbreviation FROM clients
                                 WHERE client_archived_at IS NULL " . clientScopeSql('clients.client_id') . "
@@ -394,20 +401,11 @@ $unprocessed_waiting = $client_url ? 0 : mailUnprocessedWaiting();
                                     <i class="fas fa-fw fa-layer-group me-2"></i>Bulk Action (<span id="selectedCount">0</span>)
                                 </button>
                                 <div class="dropdown-menu dropdown-menu-end">
-                                    <a class="dropdown-item ajax-modal" href="#" data-modal-url="modals/ticket/ticket_bulk_assign.php" data-bulk="true">
-                                        <i class="fas fa-fw fa-user-check me-2"></i>Assign
-                                    </a>
-                                    <a class="dropdown-item ajax-modal" href="#" data-modal-url="modals/ticket/ticket_bulk_edit_priority.php" data-bulk="true">
-                                        <i class="fas fa-fw fa-thermometer-half me-2"></i>Set Priority
-                                    </a>
-                                    <a class="dropdown-item ajax-modal" href="#" data-modal-url="modals/ticket/ticket_bulk_edit_category.php" data-bulk="true">
-                                        <i class="fas fa-fw fa-tag me-2"></i>Set Category
+                                    <a class="dropdown-item ajax-modal" href="#" data-modal-url="modals/ticket/ticket_bulk_edit.php" data-bulk="true">
+                                        <i class="fas fa-fw fa-edit me-2"></i>Edit
                                     </a>
                                     <a class="dropdown-item" href="#" data-tag-picker data-tag-entity="ticket" data-tag-bulk data-csrf="<?= $_SESSION['csrf_token'] ?>">
                                         <i class="fas fa-fw fa-tags me-2"></i>Tags
-                                    </a>
-                                    <a class="dropdown-item ajax-modal" href="#" data-modal-url="modals/ticket/ticket_bulk_add_project.php" data-bulk="true">
-                                        <i class="fas fa-fw fa-project-diagram me-2"></i>Add to a Project
                                     </a>
                                     <?php if (ticketLinksReady()) { ?>
                                         <button class="dropdown-item" type="submit" form="bulkActions" name="bulk_link_tickets">
@@ -423,7 +421,7 @@ $unprocessed_waiting = $client_url ? 0 : mailUnprocessedWaiting();
                                     <a class="dropdown-item ajax-modal" href="#" data-modal-url="modals/ticket/ticket_bulk_reply.php" data-modal-size="lg" data-bulk="true">
                                         <i class="fas fa-fw fa-paper-plane me-2"></i>Reply or Add a Note
                                     </a>
-                                    <a class="dropdown-item ajax-modal" href="#" data-modal-url="modals/ticket/ticket_bulk_merge.php" data-bulk="true">
+                                    <a class="dropdown-item ajax-modal" href="#" data-modal-url="modals/ticket/ticket_merge.php" data-bulk="true">
                                         <i class="fas fa-fw fa-clone me-2"></i>Merge into a Ticket
                                     </a>
                                     <a class="dropdown-item ajax-modal" href="#" data-modal-url="modals/ticket/ticket_bulk_resolve.php" data-modal-size="lg" data-bulk="true">
@@ -439,7 +437,7 @@ $unprocessed_waiting = $client_url ? 0 : mailUnprocessedWaiting();
                                 </div>
                             </div>
                         <?php } ?>
-                        <div class="btn-group" role="group" aria-label="View">
+                        <div class="btn-group text-nowrap" role="group" aria-label="View">
                             <a href="<?= escapeHtml($filter_url(['view' => 'list'])) ?>" class="btn <?= $view === 'list' ? 'btn-dark' : 'btn-outline-dark' ?>" title="List">
                                 <i class="fas fa-fw fa-list"></i><span class="d-none d-xl-inline ms-1">List</span>
                             </a>
@@ -447,6 +445,26 @@ $unprocessed_waiting = $client_url ? 0 : mailUnprocessedWaiting();
                                 <i class="fas fa-fw fa-columns"></i><span class="d-none d-xl-inline ms-1">Board</span>
                             </a>
                         </div>
+                        <?php if ($view === 'kanban' && userTicketPreferencesReady()) {
+                            // Sort the board - each agent's own (userTicketPreferences()); by hand keeps the order cards are dropped in
+                            $board_by_hand = userTicketPreferences($session_user_id)['board_by_hand']; ?>
+                            <div class="dropdown" data-board-sort>
+                                <button class="btn btn-outline-dark dropdown-toggle text-nowrap" type="button" data-bs-toggle="dropdown" title="Sort the board - <?= $board_by_hand ? 'by hand' : 'by priority' ?>">
+                                    <i class="fas fa-fw <?= $board_by_hand ? 'fa-hand-paper' : 'fa-sort-amount-down' ?>"></i>
+                                </button>
+                                <div class="dropdown-menu dropdown-menu-end">
+                                    <h6 class="dropdown-header">Sort each column</h6>
+                                    <a class="dropdown-item <?= $board_by_hand ? '' : 'active' ?>" href="post.php?board_by_hand=0&csrf_token=<?= $_SESSION['csrf_token'] ?>">
+                                        <i class="fas fa-fw fa-exclamation-circle me-2"></i>By priority, then newest
+                                    </a>
+                                    <a class="dropdown-item <?= $board_by_hand ? 'active' : '' ?>" href="post.php?board_by_hand=1&csrf_token=<?= $_SESSION['csrf_token'] ?>">
+                                        <i class="fas fa-fw fa-hand-paper me-2"></i>By hand - drag cards into order
+                                    </a>
+                                    <div class="dropdown-divider"></div>
+                                    <span class="dropdown-item-text small text-body-secondary" style="max-width: 18rem">The order dragged by hand is the same for everyone who sorts by hand.</span>
+                                </div>
+                            </div>
+                        <?php } ?>
                     </div>
                 </div>
             </div>
@@ -457,7 +475,7 @@ $unprocessed_waiting = $client_url ? 0 : mailUnprocessedWaiting();
                         <label class="form-label small text-body-secondary mb-1">Status</label>
                         <select onchange="this.form.submit()" class="form-select select2" name="status[]" data-placeholder="- Any status -" multiple>
                             <?php
-                            // The ones in use - and a switched-off one when it is asked for (from Admin > Ticket Statuses), so it stays picked
+                            // The ones in use - and a switched-off one when it is asked for (from Admin > Settings > Tickets > Statuses), so it stays picked
                             foreach (ticketStatusOptions($status_filter) as $filter_status_id => $row) { ?>
                                 <option value="<?= $filter_status_id ?>" <?= in_array($filter_status_id, $status_filter, true) ? 'selected' : '' ?><?= selectOptionColor($row['ticket_status_color'] ?? '') ?> title="<?= escapeHtml(ticketStatusAbout($row)) ?>"><?= escapeHtml($row['ticket_status_name']) ?><?= intval($row['ticket_status_active']) === 1 ? '' : ' (switched off)' ?></option>
                             <?php } ?>
@@ -486,7 +504,7 @@ $unprocessed_waiting = $client_url ? 0 : mailUnprocessedWaiting();
                             <?php
                             $sql_projects = mysqli_query($mysqli, "SELECT project_id, project_prefix, project_number, project_name FROM projects
                                 WHERE ((project_completed_at IS NULL AND project_archived_at IS NULL) OR project_id = $project_filter)
-                                " . ($client_url ? "AND project_client_id IN (0, $client_id)" : clientScopeSql('project_client_id')) . "
+                                " . ($client_url ? "AND (project_client_id IN (0, $client_id) OR project_id IN (SELECT ticket_project_id FROM tickets WHERE ticket_client_id = $client_id))" : clientScopeSql('project_client_id')) . "
                                 ORDER BY project_name ASC");
                             while ($row = mysqli_fetch_assoc($sql_projects)) {
                                 $filter_project_id = intval($row['project_id']); ?>
@@ -577,6 +595,11 @@ $unprocessed_waiting = $client_url ? 0 : mailUnprocessedWaiting();
     <script src="<?= staticFileUrl('/agent/js/tickets_live.js') ?>"></script>
     <script src="<?= staticFileUrl('/agent/js/ticket_reply_peek.js') ?>"></script>
 <?php } ?>
+
+<script>
+    // The view this browser opens Tickets in next time the link doesn't say - the one it has now
+    document.cookie = "itflow_tickets_view=<?= $view ?>; path=/agent/; max-age=31536000; samesite=lax";
+</script>
 
 <?php
 require_once "../includes/footer.php";

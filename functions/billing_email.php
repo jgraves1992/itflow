@@ -19,15 +19,21 @@
 
 /* ------------------------------------------------------------ The rules */
 
+/** Reminders after the last day on the schedule, while an invoice is owed - every so many days. */
+const BILLING_REMINDER_REPEAT = 30;
+
+/** The day of the month statements go. */
+const BILLING_STATEMENT_DAY = 1;
+
 /**
- * Reminders and statements, from the invoice settings - with the old
- * behaviour until 2.9.8 is applied:
- *   enabled            send reminders at all
+ * Reminders and statements, from the invoice settings:
+ *   enabled            send reminders at all - there are days to send on
  *   days               days from the due date to send on, negative before it, sorted
- *   repeat             then every so many days after the last of them, 0 for no more
+ *   repeat             then every so many days after the last of them
  *   statement_monthly  email a statement each month to clients with a balance
- *   statement_day      on this day of the month (1 to 28)
- *   attach_pdf         put the PDF on invoice, quote, reminder and statement emails
+ *   statement_day      on this day of the month
+ *   attach_pdf         put the PDF on invoice, quote, reminder and statement emails - always
+ * Until 4.4.8 reminders had a switch of their own (config_send_invoice_reminders) - kept to until that update runs.
  */
 function billingReminderRules($fresh = false) {
     global $mysqli;
@@ -35,22 +41,17 @@ function billingReminderRules($fresh = false) {
     if ($rules !== null && !$fresh) {
         return $rules;
     }
-    $rules = ['enabled' => false, 'days' => [1, 30], 'repeat' => 30, 'statement_monthly' => false, 'statement_day' => 1, 'attach_pdf' => true];
+    $rules = ['enabled' => false, 'days' => [], 'repeat' => BILLING_REMINDER_REPEAT, 'statement_monthly' => false, 'statement_day' => BILLING_STATEMENT_DAY, 'attach_pdf' => true];
     try {
-        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_send_invoice_reminders, config_invoice_reminder_days, config_invoice_reminder_repeat,
-            config_statement_monthly, config_statement_day, config_billing_email_attach_pdf FROM settings WHERE company_id = 1"));
+        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_invoice_reminder_days, config_statement_monthly FROM settings WHERE company_id = 1"));
     } catch (mysqli_sql_exception $e) {
-        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_send_invoice_reminders FROM settings WHERE company_id = 1"));
+        // Before the 2.9.8 update - none
+        $row = null;
     }
     if ($row) {
-        $rules['enabled'] = intval($row['config_send_invoice_reminders'] ?? 0) === 1;
-        if (array_key_exists('config_invoice_reminder_days', $row)) {
-            $rules['days'] = billingReminderDaysParse($row['config_invoice_reminder_days']);
-            $rules['repeat'] = max(0, min(365, intval($row['config_invoice_reminder_repeat'])));
-            $rules['statement_monthly'] = intval($row['config_statement_monthly']) === 1;
-            $rules['statement_day'] = max(1, min(28, intval($row['config_statement_day'])));
-            $rules['attach_pdf'] = intval($row['config_billing_email_attach_pdf']) === 1;
-        }
+        $rules['days'] = billingReminderDaysParse($row['config_invoice_reminder_days']);
+        $rules['enabled'] = (bool) $rules['days'] && !settingsFoldedOff('config_send_invoice_reminders');
+        $rules['statement_monthly'] = intval($row['config_statement_monthly']) === 1;
     }
     return $rules;
 }
@@ -84,6 +85,9 @@ function billingReminderOnDay($days, ?array $rules = null) {
 /** The schedule in words - "3 days before it is due, on the day, 7 and 30 days late, then every 30 days". */
 function billingReminderScheduleText(?array $rules = null) {
     $rules = $rules ?? billingReminderRules();
+    if (!$rules['days']) {
+        return 'never';
+    }
     $parts = [];
     $before = array_reverse(array_map('abs', array_filter($rules['days'], function ($day) {
         return $day < 0;
@@ -193,24 +197,46 @@ function billingEmailHtml(array $email) {
     return emailHtml($email);
 }
 
-/** Who billing emails come from - invoices and quotes each have their own address. */
+/*
+ * Who billing emails come from - invoices, quotes, reminders and statements alike (Admin > Settings > Mail > Sending, Sent from).
+ * Until 4.4.8 quotes could have an address of their own - kept to until that update moves it over.
+ */
 function billingEmailFrom($which = 'invoice') {
     global $mysqli;
     static $from = null;
     if ($from === null) {
-        $from = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_invoice_from_email, config_invoice_from_name, config_quote_from_email, config_quote_from_name,
-            config_invoice_paid_notification_email, config_smtp_provider FROM settings WHERE company_id = 1")) ?: [];
+        $from = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_invoice_from_email, config_invoice_from_name,
+            config_smtp_provider FROM settings WHERE company_id = 1")) ?: [];
     }
-    if ($which === 'quote' && !empty($from['config_quote_from_email'])) {
-        return ['email' => (string) $from['config_quote_from_email'], 'name' => (string) $from['config_quote_from_name']];
+    if ($which === 'quote' && trim((string) settingsFolded('config_quote_from_email')) !== '') {
+        return ['email' => (string) settingsFolded('config_quote_from_email'), 'name' => (string) settingsFolded('config_quote_from_name')];
     }
     if ($which === 'notify') {
-        return ['email' => (string) ($from['config_invoice_paid_notification_email'] ?? ''), 'name' => ''];
+        return ['email' => billingNoticeEmail('paid'), 'name' => ''];
     }
     if ($which === 'ready') {
         return ['email' => (string) ($from['config_smtp_provider'] ?? ''), 'name' => ''];
     }
     return ['email' => (string) ($from['config_invoice_from_email'] ?? ''), 'name' => (string) ($from['config_invoice_from_name'] ?? '')];
+}
+
+/*
+ * Where billing notices go - an invoice paid online ('paid'), a quote answered ('quote') - one address, Admin >
+ * Settings > Billing (config_billing_notification_email), or '' for nobody. Until the 4.5.0 update made
+ * them one, invoices paid and quotes answered had an address each - kept to until then.
+ */
+function billingNoticeEmail($which = 'paid') {
+    global $mysqli;
+    static $to = null;
+    if ($to === null) {
+        if (settingsMovedReady()) {
+            $email = (string) (mysqli_fetch_row(mysqli_query($mysqli, "SELECT config_billing_notification_email FROM settings WHERE company_id = 1"))[0] ?? '');
+            $to = ['paid' => $email, 'quote' => $email];
+        } else {
+            $to = ['paid' => (string) settingsFolded('config_invoice_paid_notification_email', '4.5.0'), 'quote' => (string) settingsFolded('config_quote_notification_email', '4.5.0')];
+        }
+    }
+    return trim($to[$which] ?? '');
 }
 
 /** Can billing emails go out at all - mail is set up? */
@@ -362,7 +388,10 @@ function billingEmailFootnote($client_name) {
  *   kind  invoice (the default), or reminder
  *   note  the agent's own words
  * Paid, it is a receipt. A reminder says when it is or was due and what is
- * still owed - firmer once it is late.
+ * still owed - firmer once it is late. One its recurring invoice's autopay
+ * will pay (invoiceAutopayWillPay()) says what it charges, the card fee with
+ * it, and when - nothing for the client to do - with View invoice in place of
+ * View and pay.
  */
 function billingInvoiceEmail(array $invoice, array $opts = []) {
     $number = billingNumber('invoice', $invoice);
@@ -405,19 +434,37 @@ function billingInvoiceEmail(array $invoice, array $opts = []) {
         ]];
     }
 
+    // Autopay pays it on its due date - said, with what and when, so it isn't paid twice (functions/billing_pay.php)
+    $autopay = $owed ? invoiceAutopay($invoice) : null;
+    $autopay = $autopay && invoiceAutopayWillPay($invoice, $autopay) ? $autopay : null;
+    $autopay_text = '';
+    if ($autopay) {
+        $on = billingEmailDate($invoice['invoice_due']);
+        if ($autopay['card']) {
+            $fee = billingCardFeeCents(intval(round($state['balance'] * 100)), billingCardFeeFor($invoice['invoice_client_id'])) / 100;
+            $autopay_text = "Autopay charges it to {$autopay['method']} on $on" . ($fee > 0 ? ' - ' . billingMoney($state['balance'] + $fee, $currency) . ', with a '
+                . billingMoney($fee, $currency) . ' card fee' : '') . ". There's nothing for you to do.";
+        } else {
+            $autopay_text = "It's paid automatically by {$autopay['method']} on $on. There's nothing for you to do.";
+        }
+        $email['button']['label'] = 'View invoice';
+    }
+
     if ($kind === 'reminder') {
         $days = $state['days'] !== null ? -intval($state['days']) : 0;
         $balance = billingMoney($state['balance'], $currency);
         $summary['Balance due'] = $balance;
         if ($days < 0) {
             $subject = "Reminder: invoice $number is due " . billingEmailDate($invoice['invoice_due']);
-            $intro = ["A friendly reminder that invoice $number" . ($scope !== '' ? " for \"$scope\"" : '') . " is due on " . billingEmailDate($invoice['invoice_due']) . ", with $balance to pay."];
+            $intro = ["A friendly reminder that invoice $number" . ($scope !== '' ? " for \"$scope\"" : '') . " is due on " . billingEmailDate($invoice['invoice_due']) . ", with $balance to pay."
+                . ($autopay_text !== '' ? " $autopay_text" : '')];
             $tone = 'primary';
             $title = 'Due ' . billingEmailDate($invoice['invoice_due']);
         } elseif ($days === 0) {
             $subject = "Reminder: invoice $number is due today";
-            $intro = ["A friendly reminder that invoice $number" . ($scope !== '' ? " for \"$scope\"" : '') . " is due today, with $balance to pay."];
-            $tone = 'warning';
+            $intro = ["A friendly reminder that invoice $number" . ($scope !== '' ? " for \"$scope\"" : '') . " is due today, with $balance to pay."
+                . ($autopay_text !== '' ? " $autopay_text" : '')];
+            $tone = $autopay_text !== '' ? 'primary' : 'warning';
             $title = 'Due today';
         } else {
             $subject = "Overdue: invoice $number is $days day" . ($days === 1 ? '' : 's') . ' past due';
@@ -433,6 +480,18 @@ function billingInvoiceEmail(array $invoice, array $opts = []) {
     }
 
     $summary[$owed ? 'Balance due' : 'Balance'] = billingMoney($state['balance'], $currency);
+    if ($autopay) {
+        $summary[$autopay['card'] ? 'Autopay' : 'Paid automatically'] = $autopay['method'] . ', ' . billingEmailDate($invoice['invoice_due']);
+        return ["Invoice $number from $company_name", $email + [
+            'kind' => 'Invoice', 'tone' => 'primary', 'title' => "Invoice $number",
+            'intro' => ['Here is your invoice' . ($scope !== '' ? " for \"$scope\"" : '') . ". $autopay_text"],
+            'summary' => $summary, 'strong' => 'Balance due',
+            'after' => $autopay['card']
+                ? ["You're emailed a receipt once it's charged. To pay it yourself before then, open the invoice - autopay only charges what's still owed. You can download it as a PDF there too.",
+                    autopayChangeText() . ' ' . $contact_line]
+                : ['You can download it as a PDF from the invoice page. ' . $contact_line],
+        ]];
+    }
     return ["Invoice $number from $company_name", $email + [
         'kind' => 'Invoice', 'tone' => 'primary', 'title' => "Invoice $number",
         'intro' => ['Here is your invoice' . ($scope !== '' ? " for \"$scope\"" : '') . '.' . ($owed ? ' Payment is due by ' . billingEmailDate($invoice['invoice_due']) . '.' : '')],
@@ -665,14 +724,14 @@ function billingNotifyEmail($to, $subject, array $email, $from = 'invoice') {
 }
 
 /**
- * Tell our team a client answered a quote online - to the quote notification
- * address in the quote settings. $accepted or declined; $by, who answered
+ * Tell our team a client answered a quote online - to the billing notices
+ * address (billingNoticeEmail()). $accepted or declined; $by, who answered
  * in the client portal, and the note they left with it.
  */
 function billingQuoteAnsweredNotify($quote_id, $accepted, $by = '', $note = '') {
     global $mysqli, $config_base_url;
     $quote = billingRow('quote', $quote_id, false);
-    $to = (string) (mysqli_fetch_row(mysqli_query($mysqli, "SELECT config_quote_notification_email FROM settings WHERE company_id = 1"))[0] ?? '');
+    $to = billingNoticeEmail('quote');
     if (!$quote || $to === '') {
         return [];
     }
@@ -694,7 +753,7 @@ function billingQuoteAnsweredNotify($quote_id, $accepted, $by = '', $note = '') 
 }
 
 /**
- * Tell the paid notification address (Invoice settings) that an invoice was
+ * Tell the billing notices address (billingNoticeEmail()) that an invoice was
  * paid - for online and automatic payments. Nothing when none is set.
  */
 function billingPaymentNotify(array $invoice, $amount, $how) {
@@ -716,7 +775,7 @@ function billingPaymentNotify(array $invoice, $amount, $how) {
 }
 
 /**
- * Tell the paid notification address about one payment over several
+ * Tell the billing notices address about one payment over several
  * invoices - the online payments the client portal takes.
  */
 function billingPaymentNotifyMany(array $applied, $how) {

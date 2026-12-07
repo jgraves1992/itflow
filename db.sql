@@ -2007,8 +2007,11 @@ CREATE TABLE `files` (
   `file_created_by` int(11) NOT NULL DEFAULT 0,
   `file_folder_id` int(11) NOT NULL DEFAULT 0,
   `file_client_id` int(11) NOT NULL DEFAULT 0,
+  `file_ticket_id` int(11) NOT NULL DEFAULT 0,
+  `file_ticket_attachment_id` int(11) NOT NULL DEFAULT 0,
   PRIMARY KEY (`file_id`),
-  KEY `file_client_id` (`file_client_id`,`file_archived_at`)
+  KEY `file_client_id` (`file_client_id`,`file_archived_at`),
+  KEY `file_ticket_attachment_id` (`file_ticket_attachment_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
@@ -3196,6 +3199,49 @@ CREATE TABLE `products` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
+-- Table structure for table `project_phases`
+--
+
+DROP TABLE IF EXISTS `project_phases`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `project_phases` (
+  `project_phase_id` int(11) NOT NULL AUTO_INCREMENT,
+  `project_phase_project_id` int(11) NOT NULL,
+  `project_phase_name` varchar(200) NOT NULL,
+  `project_phase_order` int(11) NOT NULL DEFAULT 0,
+  `project_phase_start` date DEFAULT NULL,
+  `project_phase_due` date DEFAULT NULL,
+  `project_phase_budget_hours` decimal(8,2) DEFAULT NULL,
+  `project_phase_completed_at` datetime DEFAULT NULL,
+  `project_phase_completed_by` int(11) NOT NULL DEFAULT 0,
+  `project_phase_created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `project_phase_updated_at` datetime DEFAULT NULL ON UPDATE current_timestamp(),
+  PRIMARY KEY (`project_phase_id`),
+  KEY `project_phase_project_id` (`project_phase_project_id`,`project_phase_order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Table structure for table `project_template_phases`
+--
+
+DROP TABLE IF EXISTS `project_template_phases`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `project_template_phases` (
+  `project_template_phase_id` int(11) NOT NULL AUTO_INCREMENT,
+  `project_template_phase_template_id` int(11) NOT NULL,
+  `project_template_phase_name` varchar(200) NOT NULL,
+  `project_template_phase_order` int(11) NOT NULL DEFAULT 0,
+  `project_template_phase_days` int(11) NOT NULL DEFAULT 0,
+  `project_template_phase_budget_hours` decimal(8,2) DEFAULT NULL,
+  PRIMARY KEY (`project_template_phase_id`),
+  KEY `project_template_phase_template_id` (`project_template_phase_template_id`,`project_template_phase_order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
 -- Table structure for table `project_template_ticket_templates`
 --
 
@@ -3206,6 +3252,7 @@ CREATE TABLE `project_template_ticket_templates` (
   `ticket_template_id` int(11) NOT NULL,
   `project_template_id` int(11) NOT NULL,
   `ticket_template_order` int(11) NOT NULL DEFAULT 0,
+  `project_template_phase_id` int(11) NOT NULL DEFAULT 0,
   PRIMARY KEY (`ticket_template_id`,`project_template_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -4155,7 +4202,6 @@ DROP TABLE IF EXISTS `settings`;
 CREATE TABLE `settings` (
   `company_id` int(11) NOT NULL,
   `config_current_database_version` varchar(10) NOT NULL,
-  `config_start_page` varchar(200) DEFAULT 'clients.php',
   `config_smtp_provider` varchar(200) DEFAULT NULL,
   `config_smtp_host` varchar(200) DEFAULT NULL,
   `config_smtp_port` int(5) DEFAULT NULL,
@@ -4181,13 +4227,10 @@ CREATE TABLE `settings` (
   `config_imap_encryption` varchar(200) DEFAULT NULL,
   `config_imap_username` varchar(200) DEFAULT NULL,
   `config_imap_password` varchar(500) DEFAULT NULL,
-  `config_default_transfer_from_account` int(11) DEFAULT NULL,
-  `config_default_transfer_to_account` int(11) DEFAULT NULL,
   `config_default_payment_account` int(11) DEFAULT NULL,
   `config_default_expense_account` int(11) DEFAULT NULL,
   `config_default_payment_method` varchar(200) DEFAULT NULL,
   `config_default_expense_payment_method` varchar(200) DEFAULT NULL,
-  `config_default_calendar` int(11) DEFAULT NULL,
   `config_default_net_terms` int(11) DEFAULT NULL,
   `config_default_hourly_rate` decimal(15,2) NOT NULL DEFAULT 0.00,
   `config_labor_cost_default` decimal(15,2) DEFAULT NULL,
@@ -4208,19 +4251,14 @@ CREATE TABLE `settings` (
   `config_project_prefix` varchar(200) NOT NULL DEFAULT 'PRJ-',
   `config_project_next_number` int(11) NOT NULL DEFAULT 1,
   `config_project_tickets_apart` tinyint(1) NOT NULL DEFAULT 0,
-  `config_project_ticket_color` varchar(20) DEFAULT NULL,
   `config_invoice_prefix` varchar(200) DEFAULT NULL,
   `config_invoice_next_number` int(11) DEFAULT NULL,
   `config_invoice_footer` text DEFAULT NULL,
+  `config_billing_notification_email` varchar(200) DEFAULT NULL,
   `config_invoice_from_name` varchar(200) DEFAULT NULL,
   `config_invoice_from_email` varchar(200) DEFAULT NULL,
-  `config_invoice_late_fee_enable` tinyint(1) NOT NULL DEFAULT 0,
   `config_invoice_late_fee_percent` decimal(5,2) NOT NULL DEFAULT 0.00,
-  `config_invoice_paid_notification_email` varchar(200) DEFAULT NULL,
-  `config_invoice_paid_lead_to_client` tinyint(1) NOT NULL DEFAULT 1,
   `config_invoice_offer_autopay` tinyint(1) NOT NULL DEFAULT 1,
-  `config_invoice_card_expiry_reminders` tinyint(1) NOT NULL DEFAULT 1,
-  `config_invoice_show_tax_id` tinyint(1) NOT NULL DEFAULT 0,
   `config_tax_default_id` int(11) NOT NULL DEFAULT 0,
   `config_tax_time` tinyint(1) NOT NULL DEFAULT 0,
   `config_tax_trips` tinyint(1) NOT NULL DEFAULT 0,
@@ -4230,18 +4268,12 @@ CREATE TABLE `settings` (
   `config_recurring_invoice_next_number` int(11) NOT NULL DEFAULT 1,
   `config_po_prefix` varchar(200) NOT NULL DEFAULT 'PO-',
   `config_po_next_number` int(11) NOT NULL DEFAULT 1,
-  `config_po_approval` tinyint(1) NOT NULL DEFAULT 0,
-  `config_po_approval_over` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `config_po_approval_over` decimal(15,2) DEFAULT NULL,
   `config_quote_prefix` varchar(200) DEFAULT NULL,
   `config_quote_next_number` int(11) DEFAULT NULL,
   `config_quote_footer` text DEFAULT NULL,
-  `config_quote_from_name` varchar(200) DEFAULT NULL,
-  `config_quote_from_email` varchar(200) DEFAULT NULL,
-  `config_quote_notification_email` varchar(200) DEFAULT NULL,
   `config_quote_price_method` varchar(10) NOT NULL DEFAULT 'markup',
   `config_quote_price_percent` decimal(7,2) NOT NULL DEFAULT 20.00,
-  `config_quote_price_presets` varchar(100) NOT NULL DEFAULT '15,20,25,35',
-  `config_quote_show_images` tinyint(1) NOT NULL DEFAULT 1,
   `config_ticket_prefix` varchar(200) DEFAULT NULL,
   `config_ticket_next_number` int(11) DEFAULT NULL,
   `config_ticket_from_name` varchar(200) DEFAULT NULL,
@@ -4250,49 +4282,20 @@ CREATE TABLE `settings` (
   `config_ticket_email_parse_unknown_senders` int(1) NOT NULL DEFAULT 0,
   `config_ticket_sms_parse` tinyint(1) NOT NULL DEFAULT 1,
   `config_ticket_sms_unknown_senders` tinyint(1) NOT NULL DEFAULT 0,
-  `config_ticket_sms_acknowledge` tinyint(1) NOT NULL DEFAULT 1,
   `config_sms_client_tickets` tinyint(1) NOT NULL DEFAULT 1,
   `config_sms_client_visits` tinyint(1) NOT NULL DEFAULT 1,
-  `config_sms_visit_reminder_hours` int(11) NOT NULL DEFAULT 24,
   `config_sms_client_invoices` tinyint(1) NOT NULL DEFAULT 1,
   `config_ticket_client_general_notifications` tinyint(1) NOT NULL DEFAULT 1,
   `config_ticket_email_copy` tinyint(1) NOT NULL DEFAULT 1,
   `config_ticket_email_relay` tinyint(1) NOT NULL DEFAULT 1,
-  `config_ticket_reply_undo_seconds` tinyint(3) NOT NULL DEFAULT 10,
-  `config_ticket_reply_to_read` tinyint(1) NOT NULL DEFAULT 1,
   `config_ticket_autoclose_hours` int(5) NOT NULL DEFAULT 72,
   `config_ticket_new_ticket_notification_email` varchar(200) DEFAULT NULL,
   `config_ticket_ai_triage` tinyint(1) NOT NULL DEFAULT 0,
   `config_ticket_default_billable` tinyint(1) NOT NULL DEFAULT 0,
-  `config_ticket_timer_autostart` tinyint(1) NOT NULL DEFAULT 0,
-  `config_ticket_assigned_message` text DEFAULT NULL,
-  `config_ticket_no_response_message` text DEFAULT NULL,
-  `config_quick_ticket_on` tinyint(1) NOT NULL DEFAULT 1,
-  `config_quick_ticket_assign` varchar(10) NOT NULL DEFAULT 'me',
-  `config_quick_ticket_status` int(11) NOT NULL DEFAULT 0,
-  `config_quick_ticket_priority` varchar(10) NOT NULL DEFAULT 'Medium',
-  `config_quick_ticket_category` int(11) NOT NULL DEFAULT 0,
-  `config_quick_ticket_billable` tinyint(1) NOT NULL DEFAULT -1,
-  `config_quick_ticket_timer` varchar(10) NOT NULL DEFAULT 'make',
-  `config_quick_ticket_primary` tinyint(1) NOT NULL DEFAULT 1,
-  `config_quick_ticket_open_tickets` tinyint(1) NOT NULL DEFAULT 1,
-  `config_quick_ticket_email_client` tinyint(1) NOT NULL DEFAULT 1,
   `config_enable_cron` tinyint(1) NOT NULL DEFAULT 1,
-  `config_recurring_auto_send_invoice` tinyint(1) NOT NULL DEFAULT 1,
-  `config_enable_alert_domain_expire` tinyint(1) NOT NULL DEFAULT 1,
-  `config_notify_assigned_app` tinyint(1) NOT NULL DEFAULT 1,
-  `config_notify_assigned_email` tinyint(1) NOT NULL DEFAULT 1,
-  `config_notify_helper_replies` tinyint(1) NOT NULL DEFAULT 1,
-  `config_weekly_summary` tinyint(1) NOT NULL DEFAULT 0,
-  `config_weekly_summary_day` tinyint(1) NOT NULL DEFAULT 1,
-  `config_weekly_summary_to` varchar(500) DEFAULT NULL,
   `config_weekly_summary_sent_at` date DEFAULT NULL,
-  `config_send_invoice_reminders` tinyint(1) NOT NULL DEFAULT 1,
   `config_invoice_reminder_days` varchar(200) NOT NULL DEFAULT '1,30',
-  `config_invoice_reminder_repeat` int(11) NOT NULL DEFAULT 30,
   `config_statement_monthly` tinyint(1) NOT NULL DEFAULT 0,
-  `config_statement_day` tinyint(2) NOT NULL DEFAULT 1,
-  `config_billing_email_attach_pdf` tinyint(1) NOT NULL DEFAULT 1,
   `config_module_enable_itdoc` tinyint(1) NOT NULL DEFAULT 1,
   `config_module_enable_accounting` tinyint(1) NOT NULL DEFAULT 1,
   `config_client_portal_enable` tinyint(1) NOT NULL DEFAULT 1,
@@ -4302,10 +4305,7 @@ CREATE TABLE `settings` (
   `config_getting_started_skipped` varchar(255) NOT NULL DEFAULT '',
   `config_getting_started_opened_at` datetime DEFAULT NULL,
   `config_login_message` text DEFAULT NULL,
-  `config_login_key_required` tinyint(1) NOT NULL DEFAULT 0,
-  `config_login_key_secret` varchar(255) DEFAULT NULL,
   `config_login_remember_me_expire` int(11) NOT NULL DEFAULT 3,
-  `config_login_passkeys` tinyint(1) NOT NULL DEFAULT 1,
   `config_log_retention` int(11) NOT NULL DEFAULT 90,
   `config_module_enable_ticketing` tinyint(1) NOT NULL DEFAULT 1,
   `config_module_enable_purchasing` tinyint(1) NOT NULL DEFAULT 0,
@@ -4321,21 +4321,14 @@ CREATE TABLE `settings` (
   `config_business_days` varchar(20) NOT NULL DEFAULT '1,2,3,4,5',
   `config_business_hours_start` time NOT NULL DEFAULT '09:00:00',
   `config_business_hours_end` time NOT NULL DEFAULT '17:00:00',
-  `config_sla_warning_percent` tinyint(3) NOT NULL DEFAULT 75,
   `config_sla_notification_email` varchar(200) DEFAULT NULL,
-  `config_destructive_deletes_enable` tinyint(1) NOT NULL DEFAULT 0,
   `config_whitelabel_enabled` int(11) NOT NULL DEFAULT 0,
   `config_whitelabel_key` text DEFAULT NULL,
-  `config_ticket_default_view` tinyint(1) NOT NULL DEFAULT 0,
-  `config_ticket_ordering` tinyint(1) NOT NULL DEFAULT 0,
-  `config_ticket_moving_columns` tinyint(1) NOT NULL DEFAULT 1,
   `config_ticket_reply_assigns` tinyint(1) NOT NULL DEFAULT 1,
   `config_cron_last_dispatch_at` datetime DEFAULT NULL,
-  `config_cron_alert_email` tinyint(1) NOT NULL DEFAULT 1,
   `config_cron_alert_to` varchar(500) DEFAULT NULL,
   `config_cron_health_key` varchar(200) DEFAULT NULL,
   `config_cron_alert_state` text DEFAULT NULL,
-  `config_backup_retention_days` int(11) NOT NULL DEFAULT 30,
   `config_backup_retention_count` int(11) NOT NULL DEFAULT 5,
   `config_backup_cron_type` varchar(20) NOT NULL DEFAULT 'full',
   `config_update_queued_at` datetime DEFAULT NULL,
@@ -4351,16 +4344,10 @@ CREATE TABLE `settings` (
   `config_share_max_hours` int(11) NOT NULL DEFAULT 720,
   `config_share_require_protection` tinyint(1) NOT NULL DEFAULT 0,
   `config_guest_link_days` smallint(5) NOT NULL DEFAULT 90,
-  `config_login_alert_failures` int(11) NOT NULL DEFAULT 10,
-  `config_api_key_in_address` tinyint(1) NOT NULL DEFAULT 0,
-  `config_app_log_retention` int(11) NOT NULL DEFAULT 90,
-  `config_log_forward_enabled` tinyint(1) NOT NULL DEFAULT 0,
   `config_log_forward_host` varchar(200) DEFAULT NULL,
   `config_log_forward_port` int(11) NOT NULL DEFAULT 514,
   `config_log_forward_protocol` varchar(10) NOT NULL DEFAULT 'udp',
   `config_log_forward_format` varchar(10) NOT NULL DEFAULT 'json',
-  `config_log_forward_audit` tinyint(1) NOT NULL DEFAULT 1,
-  `config_log_forward_app_level` varchar(10) NOT NULL DEFAULT 'warning',
   `config_log_forward_tls_verify` tinyint(1) NOT NULL DEFAULT 1,
   `config_ticket_pictures_ticket_id` int(11) NOT NULL DEFAULT 0,
   `config_ticket_pictures_reply_id` int(11) NOT NULL DEFAULT 0,
@@ -4368,7 +4355,6 @@ CREATE TABLE `settings` (
   `config_warranty_dell_client_secret` text DEFAULT NULL,
   `config_warranty_hp_client_id` varchar(200) DEFAULT NULL,
   `config_warranty_hp_client_secret` text DEFAULT NULL,
-  `config_warranty_lenovo` tinyint(1) NOT NULL DEFAULT 1,
   PRIMARY KEY (`company_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -5359,12 +5345,14 @@ CREATE TABLE `tickets` (
   `ticket_closed_by` int(11) NOT NULL DEFAULT 0,
   `ticket_vendor_id` int(11) NOT NULL DEFAULT 0,
   `ticket_client_id` int(11) NOT NULL DEFAULT 0,
+  `ticket_internal` tinyint(1) NOT NULL DEFAULT 0,
   `ticket_contact_id` int(11) NOT NULL DEFAULT 0,
   `ticket_location_id` int(11) NOT NULL DEFAULT 0,
   `ticket_asset_id` int(11) NOT NULL DEFAULT 0,
   `ticket_quote_id` int(11) NOT NULL DEFAULT 0,
   `ticket_invoice_id` int(11) NOT NULL DEFAULT 0,
   `ticket_project_id` int(11) NOT NULL DEFAULT 0,
+  `ticket_project_phase_id` int(11) NOT NULL DEFAULT 0,
   `ticket_recurring_ticket_id` int(11) DEFAULT 0,
   `ticket_template_id` int(11) NOT NULL DEFAULT 0,
   `ticket_order` int(11) NOT NULL DEFAULT 0,
@@ -5607,9 +5595,6 @@ CREATE TABLE `user_settings` (
   `user_id` int(11) NOT NULL,
   `user_config_force_mfa` tinyint(1) NOT NULL DEFAULT 0,
   `user_config_records_per_page` int(11) NOT NULL DEFAULT 10,
-  `user_config_dashboard_financial_enable` tinyint(1) NOT NULL DEFAULT 0,
-  `user_config_dashboard_technical_enable` tinyint(1) NOT NULL DEFAULT 0,
-  `user_config_calendar_first_day` tinyint(1) NOT NULL DEFAULT 0,
   `user_config_calendar_color` varchar(7) DEFAULT NULL,
   `user_config_calendar_state` text DEFAULT NULL,
   `user_config_timezone` varchar(64) DEFAULT NULL,
@@ -5619,6 +5604,12 @@ CREATE TABLE `user_settings` (
   `user_config_booking_reminder` int(11) DEFAULT NULL,
   `user_config_reminder_email` tinyint(1) NOT NULL DEFAULT 0,
   `user_config_phone_line` varchar(255) DEFAULT NULL,
+  `user_config_start_page` varchar(200) DEFAULT NULL,
+  `user_config_timer_autostart` tinyint(1) NOT NULL DEFAULT 0,
+  `user_config_notify_assigned_email` tinyint(1) NOT NULL DEFAULT 1,
+  `user_config_notify_helper_replies` tinyint(1) NOT NULL DEFAULT 1,
+  `user_config_board_by_hand` tinyint(1) NOT NULL DEFAULT 0,
+  `user_config_weekly_summary` tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;

@@ -298,7 +298,7 @@ $search_title = $invites_view ? 'Email, name or client' : 'Name, title, email, p
                 <?php } elseif ($signup_on) { ?>
                     Anyone with an address at <strong><?= escapeHtml(implode(', ', $signup['domains'])) ?></strong> can make an account from the sign-in page, and joins as a plain contact. You're told when they do.
                 <?php } elseif ($signup['on']) { ?>
-                    On for <?= escapeHtml(implode(', ', $signup['domains'])) ?>, but signing up is off for every client in <?= !empty($session_is_admin) ? '<a href="/admin/settings_client_portal.php#section-sign-up">Admin &gt; Settings &gt; Client portal</a>' : 'Admin &gt; Settings &gt; Client portal' ?>.
+                    On for <?= escapeHtml(implode(', ', $signup['domains'])) ?>, but signing up is off for every client in <?= !empty($session_is_admin) ? '<a href="/admin/settings_module.php#setting=config_client_portal_signup">Admin &gt; Settings &gt; Modules</a>' : 'Admin &gt; Settings &gt; Modules' ?>.
                 <?php } else { ?>
                     Let anyone with an address at <?= escapeHtml(implode(', ', $signup['domains'])) ?> make their own account, instead of being invited.
                 <?php } ?>
@@ -404,27 +404,10 @@ $search_title = $invites_view ? 'Email, name or client' : 'Name, title, email, p
                                 <i class="fas fa-fw fa-layer-group me-2"></i>Bulk Action (<span id="selectedCount">0</span>)
                             </button>
                             <div class="dropdown-menu dropdown-menu-end">
-                                <?php if ($client_url) { ?>
                                 <a class="dropdown-item ajax-modal" href="#"
-                                    data-modal-url="modals/contact/contact_bulk_assign_location.php?<?= $client_url ?>"
+                                    data-modal-url="modals/contact/contact_bulk_edit.php?<?= $client_url ?>"
                                     data-bulk="true">
-                                    <i class="fas fa-fw fa-map-marker-alt me-2"></i>Assign Location
-                                </a>
-                                <?php } ?>
-                                <a class="dropdown-item ajax-modal" href="#"
-                                    data-modal-url="modals/contact/contact_bulk_edit_phone.php"
-                                    data-bulk="true">
-                                    <i class="fas fa-fw fa-phone-alt me-2"></i>Set Phone Number
-                                </a>
-                                <a class="dropdown-item ajax-modal" href="#"
-                                    data-modal-url="modals/contact/contact_bulk_edit_department.php"
-                                    data-bulk="true">
-                                    <i class="fas fa-fw fa-users me-2"></i>Set Department
-                                </a>
-                                <a class="dropdown-item ajax-modal" href="#"
-                                    data-modal-url="modals/contact/contact_bulk_edit_role.php"
-                                    data-bulk="true">
-                                    <i class="fas fa-fw fa-user-shield me-2"></i>Set Roles
+                                    <i class="fas fa-fw fa-edit me-2"></i>Edit
                                 </a>
                                 <a class="dropdown-item" href="#" data-tag-picker data-tag-entity="contact" data-tag-bulk data-csrf="<?= $_SESSION['csrf_token'] ?>">
                                     <i class="fas fa-fw fa-tags me-2"></i>Tags
@@ -709,7 +692,7 @@ $search_title = $invites_view ? 'Email, name or client' : 'Name, title, email, p
                                                     </a>
                                                 <?php } ?>
                                             <?php } ?>
-                                            <?php if ($can_delete && $config_destructive_deletes_enable) { ?>
+                                            <?php if ($can_delete && $contact_archived_at) { ?>
                                                 <a class="dropdown-item text-danger fw-bold confirm-link" href="post.php?delete_contact=<?= $contact_id ?>&csrf_token=<?= $_SESSION['csrf_token'] ?>">
                                                     <i class="fas fa-fw fa-trash me-2"></i>Delete
                                                 </a>

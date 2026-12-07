@@ -45,7 +45,7 @@ if (!$service || ($client_url && intval($service['service_client_id']) !== intva
 
     $can_edit = serviceCan(2) && !$service_archived;
     $can_restore = serviceCan(2);
-    $can_delete = serviceCan(3) && !empty($config_destructive_deletes_enable);
+    $can_delete = serviceCan(3);
     $can_credentials = lookupUserPermission('module_credential') >= 1;
     $can_link_credentials = $can_edit && linkCanEdit('service', 'credential');
     $service_tags_display = tagPills('service', $service_id, tagsForRecord('service', $service_id), "services.php?client_id=$client_id&", $can_edit);
@@ -172,7 +172,7 @@ if (!$service || ($client_url && intval($service['service_client_id']) !== intva
             <div class="flex-grow-1 min-w-0">
                 <h1 class="h4 fw-semibold mb-1 d-flex flex-wrap align-items-center gap-2">
                     <span><?= $service_name ?></span>
-                    <?php if ($is_favorite) { ?><i class="fas fa-star text-warning fs-6" title="Starred"></i><?php } ?>
+                    <?php if ($is_favorite) { ?><i class="fas fa-star text-warning fs-6" title="Favorite"></i><?php } ?>
                     <?php if ($service_archived) { ?><span class="badge rounded-pill text-bg-secondary fw-normal fs-6">Archived</span><?php } ?>
                     <span class="fs-6"><?= serviceImportancePill($service['service_importance'], true) ?></span>
                     <span class="fs-6"><?= serviceReviewPill($review, true) ?></span>
@@ -236,7 +236,7 @@ if (!$service || ($client_url && intval($service['service_client_id']) !== intva
                                     <i class="fas fa-fw fa-file-alt text-secondary me-2"></i>New Runbook Document
                                 </a>
                                 <a class="dropdown-item" href="post.php?<?= $is_favorite ? 'unfavorite_service' : 'favorite_service' ?>=<?= $service_id ?>&csrf_token=<?= $_SESSION['csrf_token'] ?>">
-                                    <i class="<?= $is_favorite ? 'far' : 'fas' ?> fa-fw fa-star text-secondary me-2"></i><?= $is_favorite ? 'Unstar' : 'Star' ?>
+                                    <i class="<?= $is_favorite ? 'far' : 'fas' ?> fa-fw fa-star text-secondary me-2"></i><?= $is_favorite ? 'Unfavorite' : 'Favorite' ?>
                                 </a>
                                 <div class="dropdown-divider"></div>
                                 <a class="dropdown-item text-danger" href="post.php?archive_service=<?= $service_id ?>&csrf_token=<?= $_SESSION['csrf_token'] ?>">
